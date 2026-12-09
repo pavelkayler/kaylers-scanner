@@ -129,6 +129,11 @@ button:disabled{opacity:.45;cursor:default}
 .manual-actions>div{display:grid;grid-template-columns:max-content minmax(44px,1fr);gap:6px;width:var(--manual-actions-width,8.5rem);height:100%}
 .manual-actions button{min-width:44px;min-height:44px;padding:10px 6px;font-size:.85rem;overflow-wrap:anywhere}
 #manualAdd{white-space:nowrap}
+.bulk summary{min-height:44px;padding:12px 0;cursor:pointer;font-weight:600}
+.bulk form{display:grid;gap:10px}
+.bulk .hint{margin:0}
+.bulk textarea{width:100%;min-width:0;min-height:130px;resize:vertical;font-family:var(--mono);padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.bulk button{min-height:44px}
 .manual[data-editing] .manual-actions{flex-basis:0;margin-left:0;opacity:0;visibility:hidden}
 @media (prefers-reduced-motion:no-preference){.manual-actions{transition:flex-basis .22s ease,margin-left .22s ease,opacity .16s ease}}
 input{font:inherit;font-family:var(--mono);padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
@@ -240,6 +245,16 @@ button.wide{width:100%;margin-top:10px}
     </div></div>
   </form>
   <p class="copy-status sr-only" id="copyStatus" role="status" aria-live="polite"></p>
+  <details class="bulk">
+    <summary>Add multiple codes</summary>
+    <form id="bulkForm">
+      <label for="bulkInput">Paste codes</label>
+      <p class="hint" id="bulkHint">Separate codes with spaces or new lines. Each code is added to the current list. Duplicates are skipped.</p>
+      <textarea id="bulkInput" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="bulkHint" placeholder="001234 005678&#10;009012"></textarea>
+      <button id="bulkAdd" class="primary" type="submit">Add codes</button>
+      <p class="hint" id="bulkStatus" role="status" aria-live="polite"></p>
+    </form>
+  </details>
 </section>
 
 <div class="list-head">
@@ -310,7 +325,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v62</span></p>
+  <p>Kayler's Scanner <span class="ver">v63</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -365,10 +380,10 @@ button.wide{width:100%;margin-top:10px}
   const LEGACY_RECOVERY = "cs.recovery.v1"; // written by v13–v16 for unsent scans; read once, never changed
   const KINDS = ["batches", "items", "rules"];
   let ownsStorage = false, instanceBlocked = "", onLockLost = () => {};
-  const controls = ["camBtn", "newBtn", "nameBtn", "endBtn", "manualInput", "rulePattern", "ruleDevice", "rulesImportBtn", "backupFile", "backupConfirm", "scanPause"]
+  const controls = ["camBtn", "newBtn", "nameBtn", "endBtn", "manualInput", "bulkInput", "bulkAdd", "rulePattern", "ruleDevice", "rulesImportBtn", "backupFile", "backupConfirm", "scanPause"]
     .map(id => [$(id), $(id).disabled]);
   for(const [el] of controls) el.disabled = true;
-  $("manualForm").onsubmit = $("ruleForm").onsubmit = e => e.preventDefault();
+  $("manualForm").onsubmit = $("bulkForm").onsubmit = $("ruleForm").onsubmit = e => e.preventDefault();
   function notice(text, button, onclick){
     $("notice").hidden = !text; $("noticeText").textContent = text || "";
     $("noticeBtn").hidden = !button; $("noticeBtn").textContent = button || ""; $("noticeBtn").onclick = onclick || null;
@@ -511,11 +526,11 @@ button.wide{width:100%;margin-top:10px}
     });
     return;
   }
-  let lastStateRaw = rawState, saveFailed = false, diskSaved = Promise.resolve(true); // diskSaved: the iOS app's last disk write
+  let lastStateRaw = rawState, saveFailed = false, diskSaved = Promise.resolve(true), bulkSaving = false; // diskSaved: the iOS app's last disk write
   function blockInstance(text){
     instanceBlocked = text;
     stopCam().catch(() => {});
-    for(const el of document.querySelectorAll("button, input, select")) if(el.id !== "noticeBtn") el.disabled = true;
+    for(const el of document.querySelectorAll("button, input, select, textarea")) if(el.id !== "noticeBtn") el.disabled = true;
     renderNotice();
   }
   function canWriteState(){
@@ -543,6 +558,7 @@ button.wide{width:100%;margin-top:10px}
   function renderNotice(){
     const stop = saveFailed || !!instanceBlocked;
     $("camBtn").disabled = $("manualInput").disabled = stop;
+    $("bulkInput").disabled = $("bulkAdd").disabled = stop || bulkSaving;
     if(stop) $("backupConfirm").disabled = true;
     if(instanceBlocked) notice(instanceBlocked + " Changes made in this window exist only in memory: save a backup, then close this window and open the scanner again.", "Save backup", exportBackup);
     else if(saveFailed) notice("The phone could not save data: storage is full or unavailable. New scans are stopped. The latest changes exist only in memory: save a backup before closing the app.", "Save backup", exportBackup);
@@ -1533,6 +1549,41 @@ button.wide{width:100%;margin-top:10px}
   $("camBtn").onclick = () => startCam();
 
   $("manualForm").onsubmit = e => { e.preventDefault(); addCode($("manualInput").value, ""); $("manualInput").value = ""; $("manualInput").blur(); };
+
+  // Import the entire message in one save/render, preserving code strings (including leading zeroes).
+  $("bulkForm").onsubmit = async e => {
+    e.preventDefault();
+    if(bulkSaving || !canWriteState()) return;
+    const status = (text, kind) => { $("bulkStatus").textContent = text; say(text, kind); };
+    if(saveFailed){ status("The phone could not save data. Save a backup and free some space before adding codes.", "warn"); return; }
+    const codes = $("bulkInput").value.split(/\s+/).filter(Boolean);
+    if(!codes.length){ status("Paste codes separated by spaces or new lines.", "warn"); return; }
+    const seen = new Set(batchItems().map(it => it.code));
+    let added = 0, skipped = 0;
+    const time = new Date().toISOString();
+    for(const code of codes){
+      if(seen.has(code)){ skipped++; continue; }
+      seen.add(code);
+      const it = { id: CS.uid(), batchId: S.batchId, code, format:"Manual", time };
+      touch(it); S.items[it.id] = it; freshId = it.id; added++;
+    }
+    if(!added){ status("No new codes. Skipped " + many(skipped, "duplicate") + "."); return; }
+    bulkSaving = true; renderNotice();
+    $("bulkInput").blur();
+    status("Saving " + many(added, "code") + "…");
+    const saved = persist(), pending = diskSaved;
+    render();
+    const durable = saved && (!Platform.store || await pending);
+    bulkSaving = false; renderNotice();
+    if(durable){
+      $("bulkInput").value = "";
+      beep();
+      status("Added " + many(added, "code") + "." + (skipped ? " Skipped " + many(skipped, "duplicate") + "." : ""), "ok");
+    }else{
+      status("The phone could not save " + many(added, "code") + ". Save a backup before closing the app. Your pasted text has been kept.", "warn");
+      stopCam().catch(() => {});
+    }
+  };
 
   // ---------- Excel + lists ----------
   $("endBtn").onclick = async () => {
