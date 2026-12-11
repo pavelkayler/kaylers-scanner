@@ -70,7 +70,7 @@ header .brand h1{font:600 .82rem/1.4 var(--body);letter-spacing:0;overflow-wrap:
 .update button{padding:10px 14px}
 .notice{display:grid;gap:10px;font-size:.88rem;color:var(--bad);background:var(--surface);border:1px solid var(--bad);border-radius:12px;padding:12px;margin-bottom:12px}
 button{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:12px 14px;font-weight:600;cursor:pointer}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 button.ghost{background:transparent}
 button:disabled{opacity:.45;cursor:default}
@@ -134,6 +134,10 @@ button:disabled{opacity:.45;cursor:default}
 .bulk .hint{margin:0}
 .bulk textarea{width:100%;min-width:0;min-height:130px;resize:vertical;font-family:var(--mono);padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .bulk button{min-height:44px}
+.movement-form{display:grid;gap:8px;margin-top:12px}
+.movement-form input,.movement-form select{width:100%;min-width:0;max-width:100%;min-height:44px}
+.movement-form select{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+#movementSummary,#currentMovementSummary{white-space:pre-line;overflow-wrap:anywhere}
 .manual[data-editing] .manual-actions{flex-basis:0;margin-left:0;opacity:0;visibility:hidden}
 @media (prefers-reduced-motion:no-preference){.manual-actions{transition:flex-basis .22s ease,margin-left .22s ease,opacity .16s ease}}
 input{font:inherit;font-family:var(--mono);padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
@@ -262,6 +266,7 @@ button.wide{width:100%;margin-top:10px}
   <div class="count" id="count" aria-live="polite">0<small id="countWord">codes</small></div>
 </div>
 <p class="hint" id="sessionStart"></p>
+<p class="hint" id="movementSummary" hidden></p>
 <form class="namer" id="batchForm" hidden>
   <input id="batchInput" maxlength="80" autocomplete="off" placeholder="For example: Delivery from supplier A" aria-label="List name">
   <div class="pair"><button type="submit" class="primary">Save</button><button type="button" class="ghost" id="batchCancel">Cancel</button></div>
@@ -274,9 +279,20 @@ button.wide{width:100%;margin-top:10px}
     <div class="label">Current list</div>
     <h2 id="currentListTitle"></h2>
     <p class="hint" id="currentListCount"></p>
+    <p class="hint" id="currentMovementSummary">No arrival or transfer details yet.</p>
     <div class="action-buttons">
+      <button id="movementBtn" type="button">Arrival / transfer details</button>
       <button class="primary" id="endBtn" type="button" disabled>Export to Excel</button>
     </div>
+    <form class="movement-form" id="movementForm" hidden>
+      <label for="movementType">Movement</label>
+      <select id="movementType"><option value="">Not specified</option><option value="arrival">Arrival</option><option value="transfer">Transfer</option></select>
+      <label id="counterpartyLabel" for="counterparty">From / To</label>
+      <input id="counterparty" maxlength="160" autocomplete="off" placeholder="Person or organization">
+      <label for="movedAt">Date and time</label>
+      <input id="movedAt" type="datetime-local" step="60">
+      <div class="pair"><button id="movementSave" type="submit" class="primary">Save</button><button id="movementCancel" type="button" class="ghost">Cancel</button></div>
+    </form>
     <div class="panel" id="afterExport" style="margin-top:12px" hidden>
       <div id="afterText">File ready.</div>
       <div class="pair">
@@ -325,7 +341,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v63</span></p>
+  <p>Kayler's Scanner <span class="ver">v64</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -380,10 +396,10 @@ button.wide{width:100%;margin-top:10px}
   const LEGACY_RECOVERY = "cs.recovery.v1"; // written by v13–v16 for unsent scans; read once, never changed
   const KINDS = ["batches", "items", "rules"];
   let ownsStorage = false, instanceBlocked = "", onLockLost = () => {};
-  const controls = ["camBtn", "newBtn", "nameBtn", "endBtn", "manualInput", "bulkInput", "bulkAdd", "rulePattern", "ruleDevice", "rulesImportBtn", "backupFile", "backupConfirm", "scanPause"]
+  const controls = ["camBtn", "newBtn", "nameBtn", "endBtn", "manualInput", "bulkInput", "bulkAdd", "movementBtn", "movementType", "counterparty", "movedAt", "movementSave", "rulePattern", "ruleDevice", "rulesImportBtn", "backupFile", "backupConfirm", "scanPause"]
     .map(id => [$(id), $(id).disabled]);
   for(const [el] of controls) el.disabled = true;
-  $("manualForm").onsubmit = $("bulkForm").onsubmit = $("ruleForm").onsubmit = e => e.preventDefault();
+  $("manualForm").onsubmit = $("bulkForm").onsubmit = $("movementForm").onsubmit = $("ruleForm").onsubmit = e => e.preventDefault();
   function notice(text, button, onclick){
     $("notice").hidden = !text; $("noticeText").textContent = text || "";
     $("noticeBtn").hidden = !button; $("noticeBtn").textContent = button || ""; $("noticeBtn").onclick = onclick || null;
@@ -559,6 +575,7 @@ button.wide{width:100%;margin-top:10px}
     const stop = saveFailed || !!instanceBlocked;
     $("camBtn").disabled = $("manualInput").disabled = stop;
     $("bulkInput").disabled = $("bulkAdd").disabled = stop || bulkSaving;
+    for(const id of ["movementBtn", "movementType", "counterparty", "movedAt", "movementSave"]) $(id).disabled = stop;
     if(stop) $("backupConfirm").disabled = true;
     if(instanceBlocked) notice(instanceBlocked + " Changes made in this window exist only in memory: save a backup, then close this window and open the scanner again.", "Save backup", exportBackup);
     else if(saveFailed) notice("The phone could not save data: storage is full or unavailable. New scans are stopped. The latest changes exist only in memory: save a backup before closing the app.", "Save backup", exportBackup);
@@ -613,17 +630,22 @@ button.wide{width:100%;margin-top:10px}
   // took most of the time per scan with 10,000 codes. Counts, copy, Excel and backups always use every code.
   const PAGE_ROWS = 200;
   let shownRows = PAGE_ROWS, shownList = null;
+  let movementListId = null;
   function render(){
     const items = batchItems();
-    if(shownList !== S.batchId){ shownList = S.batchId; shownRows = PAGE_ROWS; }
+    if(shownList !== S.batchId){ shownList = S.batchId; shownRows = PAGE_ROWS; $("movementForm").hidden = true; movementListId = null; }
     const b = S.batches[S.batchId];
     $("count").firstChild.nodeValue = items.length; $("countWord").textContent = items.length === 1 ? "code" : "codes";
     $("headerCount").textContent = many(items.length, "code");
     $("scanNum").textContent = items.length;
-    $("endBtn").disabled = $("copyBtn").disabled = items.length === 0;
+    $("copyBtn").disabled = items.length === 0;
+    $("endBtn").disabled = items.length === 0 && !CS.movementRows(b).length;
     $("batchTitle").textContent = b.name;
     $("currentListTitle").textContent = b.name;
     $("currentListCount").textContent = many(items.length, "code");
+    const movement = CS.movementRows(b).map(([label, value]) => label + ": " + value).join(" · ");
+    $("movementSummary").textContent = movement; $("movementSummary").hidden = !movement;
+    $("currentMovementSummary").textContent = movement || "No arrival or transfer details yet.";
     $("sessionStart").textContent = items.length ? CS.period(items) : "";
     const draft = $("nameInput") ? $("nameInput").value : null;
     const list = $("list"); list.textContent = "";
@@ -788,13 +810,15 @@ button.wide{width:100%;margin-top:10px}
     const box = $("lists"); box.textContent = "";
     const all = listsByDate(), byList = new Map();
     for(const it of Object.values(S.items)){ const a = byList.get(it.batchId); if(a) a.push(it); else byList.set(it.batchId, [it]); }
-    $("allExcelBtn").disabled = !all.some(b => byList.has(b.id));
+    $("allExcelBtn").disabled = !all.some(b => byList.has(b.id) || CS.movementRows(b).length);
     for(const b of all){
       const items = byList.get(b.id) || [], current = b.id === S.batchId;
       const row = document.createElement("div"); row.className = "listrow" + (current ? " on" : "");
       const name = document.createElement("div"); name.className = "lname"; name.textContent = b.name;
       const when = document.createElement("div"); when.className = "hint";
       when.textContent = many(items.length, "code") + " · " + (items.length ? CS.period(items) : "empty") + (current ? " · open" : "");
+      const movement = CS.movementRows(b).map(([label, value]) => label + ": " + value).join(" · ");
+      if(movement) when.textContent += " · " + movement;
       const acts = document.createElement("div"); acts.className = "pair";
       if(deleting === b.id){
         const q = document.createElement("div");
@@ -841,8 +865,8 @@ button.wide{width:100%;margin-top:10px}
 
   function openList(id){
     if(!S.batches[id] || !canWriteState()) return;
-    // an empty list holds no codes; leaving it would only clutter the menu
-    if(S.batchId !== id && !batchItems().length) delete S.batches[S.batchId];
+    // Keep a prepared arrival/transfer even before its first code; only discard a completely empty draft.
+    if(S.batchId !== id && !batchItems().length && !CS.movementRows(S.batches[S.batchId]).length) delete S.batches[S.batchId];
     S.batchId = id; editing = null; $("batchForm").hidden = true; $("afterExport").hidden = true;
     persist(); render();
     say("Opened list “" + S.batches[id].name + "”. New codes go into it.", "ok");
@@ -861,7 +885,7 @@ button.wide{width:100%;margin-top:10px}
   }
   async function exportLists(lists, name){
     if(typeof XLSX === "undefined"){ say("The Excel module did not load. Reload the page.", "warn"); return; }
-    lists = lists.filter(b => batchItems(b.id).length);
+    lists = lists.filter(b => batchItems(b.id).length || CS.movementRows(b).length);
     if(!lists.length) return;
     const r = await deliver(name, () => CS.workbookBlob(lists.map(b => [b.name, CS.batchSheet(b, batchItems(b.id), rulesArr())])));
     sayDelivered(r, name, "Could not create the Excel file. The lists are unchanged.");
@@ -947,6 +971,8 @@ button.wide{width:100%;margin-top:10px}
     const lists = new Map(copy.batches.map(b => [b.id, b]));
     for(const it of add.items) if(!S.batches[it.batchId] && !add.batches.some(b => b.id === it.batchId))
       add.batches.push(lists.get(it.batchId) || { id: it.batchId, name: "Restored list", startedAt: it.time, updatedAt: 0 });
+    // A list may already hold arrival/transfer details before its first code is scanned.
+    for(const b of lists.values()) if(!S.batches[b.id] && !add.batches.some(a => a.id === b.id)) add.batches.push(b);
     const patterns = new Set(rulesArr().map(r => r.type + "\n" + r.pattern.toUpperCase()));
     for(const r of copy.rules){
       const key = r.type + "\n" + r.pattern.toUpperCase();
@@ -962,7 +988,7 @@ button.wide{width:100%;margin-top:10px}
     backupPreview = null; $("backupPreview").hidden = true;
     try{
       const copy = readBackup(text), plan = importPlan(copy);
-      const names = new Map(copy.batches.map(b => [b.id, b.name])), ids = [...new Set(copy.items.map(i => i.batchId))];
+      const names = new Map(copy.batches.map(b => [b.id, b.name])), ids = [...new Set([...copy.batches.map(b => b.id), ...copy.items.map(i => i.batchId)])];
       $("backupPreviewText").textContent = (copy.createdAt ? "Backup from " + new Date(copy.createdAt).toLocaleString(CS.LOCALE) + "\n" : "") +
         `In the file: ${many(copy.items.length, "code")}, ${many(ids.length, "list")}, ${many(copy.rules.length, "rule")}.\n` +
         ids.map(id => "• " + (names.get(id) || "Restored list") + ": " + copy.items.filter(i => i.batchId === id).length).join("\n");
@@ -1021,6 +1047,7 @@ button.wide{width:100%;margin-top:10px}
 
   // ---------- scanner: full screen, scans code after code until "Close" ----------
   let cam = null, running = false, done = false, busy = false;
+  let cameraHandle = null, streamSerial = 0;
   let torchOn = false, focusTimer = null;
   let zoomState = null, zoomRevision = 0, frameZoomRevision = 0, restoreZoomDraw = null;
   const CAM_KEY = "cs.cam";
@@ -1028,7 +1055,23 @@ button.wide{width:100%;margin-top:10px}
   const camTrack = () => { const v = document.querySelector("#reader video"); return v && v.srcObject ? v.srcObject.getVideoTracks()[0] : null; };
   const caps = t => { try{ return (t && t.getCapabilities && t.getCapabilities()) || {}; }catch(e){ return {}; } };
   const settings = t => { try{ return (t && t.getSettings && t.getSettings()) || {}; }catch(e){ return {}; } };
-  async function tryConstraints(t, c){ try{ await t.applyConstraints({ advanced:[c] }); return true; }catch(e){ return false; } }
+  // WebKit can leave camera promises pending after locking the phone. Optional controls must not block Close/Resume.
+  function bounded(promise, ms, fallback){
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve(fallback), ms);
+      Promise.resolve(promise).then(value => { clearTimeout(timer); resolve(value); }, () => { clearTimeout(timer); resolve(fallback); });
+    });
+  }
+  const applyingConstraints = new WeakMap();
+  async function tryConstraints(t, c){
+    if(!t || applyingConstraints.has(t)) return false;
+    try{
+      const pending = Promise.resolve(t.applyConstraints({ advanced:[c] })).then(() => true, () => false);
+      applyingConstraints.set(t, pending);
+      pending.then(() => { if(applyingConstraints.get(t) === pending) applyingConstraints.delete(t); });
+      return await bounded(pending, 1000, false);
+    }catch(e){ return false; }
+  }
   const store = (k, v) => { try{ v ? localStorage.setItem(k, v) : localStorage.removeItem(k); }catch(e){} };
   const stored = k => { try{ return localStorage.getItem(k); }catch(e){ return null; } };
 
@@ -1047,7 +1090,7 @@ button.wide{width:100%;margin-top:10px}
   }
   async function bestCamera(){
     try{
-      const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && d.label);
+      const list = (await bounded(navigator.mediaDevices.enumerateDevices(), 1000, [])).filter(d => d.kind === "videoinput" && d.label);
       let best = null, top = 0;
       for(const d of list){ const s = cameraScore(d.label); if(s > top){ best = d; top = s; } }
       return best;
@@ -1084,7 +1127,7 @@ button.wide{width:100%;margin-top:10px}
   function confirmScan(box, text, known){
     if(known) haptic(20); else{ haptic(50); bumpCount(); }
     const session = camSession;
-    playFx(box, text, known).finally(() => { if(session === camSession) pauseAfterScan(); });
+    bounded(playFx(box, text, known), 1600, null).then(() => { if(session === camSession) pauseAfterScan(); });
   }
   // From a scan to the next read (Settings, 3 s by default): the animation plays, then the frame stays dashed for the rest of it.
   // The length is taken at the scan, so changing the setting affects the next scan, not a pause already running.
@@ -1132,16 +1175,19 @@ button.wide{width:100%;margin-top:10px}
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const fxEl = (cls, css) => { const d = document.createElement("div"); d.className = cls; if(css) Object.assign(d.style, css); $("fx").appendChild(d); return d; };
   const run = (node, frames, opts) => node.animate(frames, Object.assign({ fill:"forwards" }, opts)).finished.catch(() => {});
+  let feedbackSequence = 0;
   async function playFx(box, text, grey){
     const fx = $("fx");
+    const session = camSession, sequence = ++feedbackSequence, active = () => session === camSession && sequence === feedbackSequence;
     if(!fx.animate){ await wait(900); return; }
     run(fxEl(grey ? "fx-glow dup" : "fx-glow"), [{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .5 }, { opacity: 0 }], { duration: 1100, easing: "ease-out" });
     if(calm()){ // reduced motion: the glow and the pill only fade, nothing moves or scales
       const p = fxEl(grey ? "fx-pill grey" : "fx-pill"); p.textContent = text; p.style.opacity = 1;
-      await wait(800); fx.textContent = ""; return;
+      await wait(800); if(active()) fx.textContent = ""; return;
     }
     // a phone turned to landscape shows the page turned back (portrait.js): screen positions do not match the layout, so centre
     box = document.documentElement.dataset.turn ? null : box || await codeBox();
+    if(!active()) return;
     try{
       const view = $("scanView").getBoundingClientRect(), fr = document.querySelector("#scanView .frame").getBoundingClientRect();
       const side = Math.min(view.width, view.height) * .45, s = 30;
@@ -1150,6 +1196,7 @@ button.wide{width:100%;margin-top:10px}
       const at = (q, cx, cy) => `translate(${q.x + cx * (q.w - s)}px, ${q.y + cy * (q.h - s)}px)`;
       await Promise.all([["tl", 0, 0], ["tr", 1, 0], ["bl", 0, 1], ["br", 1, 1]].map(([c, cx, cy]) =>
         run(fxEl("fx-corner " + c), [{ transform: at(f, cx, cy), opacity: .6 }, { transform: at(t, cx, cy), opacity: 1 }], { duration: 380, easing: "cubic-bezier(.34,1.56,.64,1)" })));
+      if(!active()) return;
       if(!grey){
         const k = fxEl("fx-tick"), cx = t.x + t.w / 2 - 48, cy = t.y + t.h / 2 - 48;
         k.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -1159,10 +1206,11 @@ button.wide{width:100%;margin-top:10px}
       const p = fxEl(grey ? "fx-pill grey" : "fx-pill"); p.textContent = text;
       run(p, [{ opacity: 0, transform: "translate(-50%, 12px)" }, { opacity: 1, transform: "translate(-50%, 0)" }], { duration: 200, easing: "ease-out" });
       await wait(400);
+      if(!active()) return;
       const out = fx.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-out", fill: "forwards" });
       await out.finished;
-      fx.textContent = ""; out.cancel();
-    }catch(e){ fx.textContent = ""; }
+      if(active()) fx.textContent = ""; out.cancel();
+    }catch(e){ if(active()) fx.textContent = ""; }
   }
 
   // zxing-cpp (WebAssembly, vendor/zxing-reader.js) reads Data Matrix, Aztec and PDF417 tilted and in perspective,
@@ -1179,6 +1227,7 @@ button.wide{width:100%;margin-top:10px}
     { crop:true, opts:WASM_OPTS },
     { crop:false, opts:WASM_OPTS },
     { tile:0, opts:WASM_OPTS },
+    { crop:true, repair:"qrContrast", opts:Object.assign({},WASM_OPTS,{ formats:["QRCode", "MicroQRCode"], binarizer:"FixedThreshold" }) },
     { crop:true, opts:Object.assign({}, WASM_OPTS, { tryDenoise:true }) },
     { tile:1, opts:WASM_OPTS },
     { crop:true, opts:Object.assign({}, WASM_OPTS, { binarizer:"GlobalHistogram" }) },
@@ -1208,7 +1257,7 @@ button.wide{width:100%;margin-top:10px}
     wasmBusy = true;
     const revision = zoomRevision;
     try{
-      if(!await wasmReady) return;
+      if(!await bounded(wasmReady, 1500, false)) return;
       const pass = WASM_PASSES[wasmPass++ % WASM_PASSES.length], vw = v.videoWidth, vh = v.videoHeight;
       if(pass.repair && !window.ScanRecovery) return;
       const active = () => !done && !busy && running && session === camSession && revision === zoomRevision;
@@ -1227,11 +1276,13 @@ button.wide{width:100%;margin-top:10px}
       g.drawImage(v, src.x, src.y, src.w, src.h, -w / 2, -h / 2, w, h);
       let image = g.getImageData(0, 0, c.width, c.height);
       if(pass.repair === "linesY" || pass.repair === "linesX") image = ScanRecovery.smoothLines(image,pass.repair === "linesY" ? "y" : "x");
-      const results = await ZXingWASM.readBarcodes(image, pass.opts);
+      if(pass.repair === "qrContrast") image = ScanRecovery.enhanceQr(image);
+      const read = (image, opts) => bounded(ZXingWASM.readBarcodes(image, opts), 900, []);
+      const results = await read(image, pass.opts);
       if(!active()) return;
       let r = results.find(x => x.isValid && x.text);
       if(!r && pass.repair === "qr"){
-        const attempt = await ScanRecovery.readCurved(image,results,(data,opts) => ZXingWASM.readBarcodes(data,opts),active,qrAttempt);
+        const attempt = await ScanRecovery.readCurved(image,results,read,active,qrAttempt);
         if(!active()) return;
         qrAttempt = attempt.next; r = attempt.result;
       }
@@ -1253,14 +1304,14 @@ button.wide{width:100%;margin-top:10px}
   // ZXing reads 1D barcodes only when they are near horizontal. On frames where nothing was found,
   // also try one rotated copy of the frame (90°, 45°, −45° in turn). The native BarcodeDetector reads any angle itself.
   const TURNS = [90, 45, -45];
-  let turn = 0, lastTurn = 0, turnCanvas = null;
+  let turn = 0, lastTurn = 0, turnCanvas = null, turnBusy = false;
   function onMiss(session){
-    if(done || busy || !running || !cam) return;
+    if(done || busy || !running || !cam || wasmBusy || turnBusy) return;
     const v = document.querySelector("#reader video");
     if(!v || !v.videoWidth) return;
     const now = Date.now();
-    if(wasmReady && !wasmBusy && now - lastWasm >= 120){ lastWasm = now; wasmScan(v, session); return; }
-    if(!cam.qrcode || "BarcodeDetector" in window || now - lastTurn < 120) return;
+    if(wasmReady && now - lastWasm >= 180){ lastWasm = now; wasmScan(v, session); return; }
+    if(!cam.qrcode || "BarcodeDetector" in window || now - lastTurn < 500) return;
     lastTurn = now;
     try{
       const revision = zoomRevision, src = zoomCrop({ x:0, y:0, w:v.videoWidth, h:v.videoHeight });
@@ -1272,34 +1323,68 @@ button.wide{width:100%;margin-top:10px}
       const g = c.getContext("2d", { willReadFrequently:true });
       g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
       g.translate(c.width / 2, c.height / 2); g.rotate(a); g.drawImage(v, src.x, src.y, src.w, src.h, -w / 2, -h / 2, w, h);
-      cam.qrcode.decodeAsync(c).then(r => { if(running && session === camSession && revision === zoomRevision && r && r.text) onCode(r.text, { result:r }); }, () => {});
-    }catch(e){}
+      turnBusy = true;
+      bounded(cam.qrcode.decodeAsync(c), 900, null).then(r => {
+        turnBusy = false;
+        if(running && session === camSession && revision === zoomRevision && r && r.text) onCode(r.text, { result:r });
+      });
+    }catch(e){ turnBusy = false; }
   }
 
   // the decoder callbacks belong to the session that opened this stream: results arriving after it ended are dropped
   async function openStream(id, session){
     const vc = { width:{ ideal:1920 }, height:{ ideal:1080 }, advanced:[{ focusMode:"continuous" }] };
     if(id) vc.deviceId = { exact:id }; else vc.facingMode = "environment";
-    cam = cam || new Html5Qrcode("reader", { verbose:false, experimentalFeatures:{ useBarCodeDetectorIfSupported:true } });
+    // Each attempt owns its DOM and decoder. A late stop/start from before Resume cannot touch the new preview.
+    const node = document.createElement("div"); node.id = "camera-reader-" + ++streamSerial; $("reader").appendChild(node);
+    const reader = new Html5Qrcode(node.id, { verbose:false, experimentalFeatures:{ useBarCodeDetectorIfSupported:true } });
+    const handle = { reader, node, closed:false, starting:true, stopping:null, retireTimer:0, parked:false };
+    cameraHandle = handle; cam = reader;
     // no qrbox: the whole frame is scanned; no mirrored second pass, the back camera never needs it
-    await cam.start(id ? { deviceId:{ exact:id } } : { facingMode:"environment" }, { fps:15, disableFlip:true, videoConstraints:vc },
-      (text, res) => { if(session === camSession && frameZoomRevision === zoomRevision) onCode(text, res); }, () => { if(session === camSession) onMiss(session); });
+    const pending = reader.start(id ? { deviceId:{ exact:id } } : { facingMode:"environment" }, { fps:15, disableFlip:true, videoConstraints:vc },
+      (text, res) => { if(!handle.closed && session === camSession && frameZoomRevision === zoomRevision) onCode(text, res); }, () => { if(!handle.closed && session === camSession) onMiss(session); });
+    const started = Promise.resolve(pending).then(async () => {
+      handle.starting = false;
+      // The playing event resolves start before the platform finishes settling its play() promise.
+      if(handle.closed || session !== camSession){ await wait(0); releaseCamera(handle); }
+      return true;
+    }, e => { handle.starting = false; if(handle.closed) releaseCamera(handle); throw e; });
+    // Preserve the actual error, while also letting a never-settling permission/start request be retried.
+    const result = await bounded(started.then(() => ({ ok:true }), error => ({ error })), 15000, { error:new Error("Camera start timed out") });
+    if(result.error){ handle.starting = false; releaseCamera(handle); throw result.error; }
+    if(handle.closed || session !== camSession) return;
     running = true;
   }
-  async function closeStream(){
-    clearZoom();
-    // ask the library, not our flag: a start that failed half-way can leave it scanning (states 2 scanning, 3 paused)
-    let st = 0; try{ st = cam ? cam.getState() : 0; }catch(e){}
-    if(running || st >= 2){
-      try{ await cam.stop(); }
-      catch(e){
-        // the library got stuck: release the camera by hand and start over with a fresh instance next time
-        const v = document.querySelector("#reader video");
-        try{ v && v.srcObject && v.srcObject.getTracks().forEach(t => t.stop()); }catch(_){}
-        $("reader").textContent = ""; cam = null;
+  function releaseCamera(handle){
+    if(!handle) return Promise.resolve();
+    handle.closed = true;
+    if(handle.starting){
+      // Keep a pending permission attempt attached until its play/start settles. Removing it too early makes
+      // WebKit/Chromium reject the vendor's unawaited video.play(); it must also stay outside the active #reader.
+      if(!handle.parked){
+        handle.parked = true; handle.node.setAttribute("aria-hidden", "true");
+        Object.assign(handle.node.style, { position:"fixed", left:"-10000px", top:"0", width:"640px", opacity:"0", pointerEvents:"none" });
+        document.body.appendChild(handle.node);
       }
+      if(!handle.retireTimer) handle.retireTimer = setTimeout(() => { handle.starting = false; releaseCamera(handle); },1200);
+      return Promise.resolve();
     }
-    running = false;
+    clearTimeout(handle.retireTimer);
+    const v = handle.node.querySelector ? handle.node.querySelector("video") : document.querySelector("#reader video");
+    try{ v && v.srcObject && v.srcObject.getTracks().forEach(t => t.stop()); }catch(e){}
+    let st = 0; try{ st = handle.reader.getState(); }catch(e){}
+    // A start may finish later: that completion calls this again to stop its own newly granted stream.
+    if(st >= 2 && !handle.stopping){
+      try{ handle.stopping = bounded(handle.reader.stop(), 1200, false); }catch(e){ handle.stopping = Promise.resolve(false); }
+    }
+    handle.node.remove();
+    return handle.stopping || Promise.resolve();
+  }
+  function closeStream(){
+    clearZoom();
+    const handle = cameraHandle;
+    cameraHandle = null; cam = null; running = false;
+    return releaseCamera(handle);
   }
 
   // ---------- controls: zoom, torch, tap to focus ----------
@@ -1324,6 +1409,7 @@ button.wide{width:100%;margin-top:10px}
     s.video.style.transform = s.digital === 1 ? "" : "scale(" + s.digital + ")";
   }
   async function setupZoom(t, c, session){
+    if(session !== camSession || !running) return;
     clearZoom();
     const video = document.querySelector("#reader video"); if(!video) return;
     const base = MULTI.test(t && t.label || "") ? 2 : 1;
@@ -1394,21 +1480,20 @@ button.wide{width:100%;margin-top:10px}
     $("torchBtn").hidden = !c.torch;
     const modes = c.focusMode || [];
     if(modes.includes("continuous")) await tryConstraints(t, { focusMode:"continuous" });
+    if(session !== camSession || !running) return;
     await setupZoom(t, c, session);
   }
   // never stops or reopens the stream (that flashes the preview black); without focus controls it does nothing
+  let lastFocus = 0;
   async function refocus(pt){
-    const t = camTrack(); if(!t || busy) return;
+    const t = camTrack(), now = Date.now(); if(!t || busy || !running || now - lastFocus < 350) return;
+    lastFocus = now;
     const c = caps(t), modes = c.focusMode || [];
     clearTimeout(focusTimer);
-    if(modes.includes("single-shot")){
-      await tryConstraints(t, { focusMode:"single-shot", pointsOfInterest:[pt] });
-      if(modes.includes("continuous")) focusTimer = setTimeout(() => { const t2 = camTrack(); if(t2) tryConstraints(t2, { focusMode:"continuous" }); }, 2500);
-    } else if(modes.includes("continuous")){
-      // switching away and back forces a new autofocus pass
-      await tryConstraints(t, modes.includes("manual") ? { focusMode:"manual" } : { pointsOfInterest:[pt] });
-      focusTimer = setTimeout(() => { const t2 = camTrack(); if(t2) tryConstraints(t2, { focusMode:"continuous", pointsOfInterest:[pt] }); }, 100);
-    } else if(c.pointsOfInterest) await tryConstraints(t, { pointsOfInterest:[pt] });
+    // Never leave autofocus in manual mode between taps. Keep requests on one track serialized.
+    if(modes.includes("continuous")) await tryConstraints(t, { focusMode:"continuous", ...(c.pointsOfInterest ? { pointsOfInterest:[pt] } : {}) });
+    else if(modes.includes("single-shot")) await tryConstraints(t, { focusMode:"single-shot", pointsOfInterest:[pt] });
+    else if(c.pointsOfInterest) await tryConstraints(t, { pointsOfInterest:[pt] });
   }
   function showRing(x, y){
     const ring = $("focusRing");
@@ -1419,7 +1504,8 @@ button.wide{width:100%;margin-top:10px}
     if(!running || e.target.closest("#scanCount")) return;
     const view = $("scanView").getBoundingClientRect();
     showRing(e.clientX - view.left, e.clientY - view.top);
-    let v = document.querySelector("#reader video").getBoundingClientRect();
+    const video = document.querySelector("#reader video"); if(!video) return;
+    let v = video.getBoundingClientRect();
     if(!v.width || !v.height) v = view;
     const norm = n => Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : .5;
     refocus({ x: norm((e.clientX - v.left) / v.width), y: norm((e.clientY - v.top) / v.height) });
@@ -1427,11 +1513,12 @@ button.wide{width:100%;margin-top:10px}
 
   $("torchBtn").onclick = async () => {
     const t = camTrack(); if(!t || busy) return;
-    if(!await tryConstraints(t, { torch: !torchOn })) return;
-    setTorchUi(!torchOn);
+    const session = camSession, on = !torchOn;
+    if(!await tryConstraints(t, { torch:on }) || session !== camSession || camTrack() !== t) return;
+    setTorchUi(on);
     // the light changes the scene, so focus again
     setTimeout(() => {
-      if(!running) return;
+      if(!running || session !== camSession) return;
       const view = $("scanView").getBoundingClientRect();
       showRing(view.width / 2, view.height / 2);
       refocus({ x:.5, y:.5 });
@@ -1478,13 +1565,15 @@ button.wide{width:100%;margin-top:10px}
   function showScanner(open){
     if(window.Portrait) window.Portrait.setScannerOpen(open);
     $("scanner").hidden = !open;
+    if(window.Navigation) window.Navigation.resetTransient();
   }
   async function startCam(){
+    if(busy || running || document.hidden || !canWriteState() || saveFailed) return;
     if(typeof Html5Qrcode === "undefined"){ say("The scanning module did not load. Reload the page.", "warn"); return; }
     const session = ++camSession, stale = () => session !== camSession;
     wasmPass = 0; lastWasm = 0; turn = 0; lastTurn = 0; qrAttempt = 0;
     showScanner(true); $("camPaused").hidden = true; $("scanList").textContent = S.batches[S.batchId].name; announce("");
-    done = false; busy = true; lastCode = null; endPause();
+    done = false; busy = true; lastCode = null; lastFocus = 0; endPause(); $("scanHint").textContent = HINT;
     try{ $("scanClose").focus({ preventScroll:true }); }catch(e){}
     prepareWasm();
     $("torchBtn").hidden = true;
@@ -1492,25 +1581,22 @@ button.wide{width:100%;margin-top:10px}
     try{
       if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") throw new Error("unsupported");
       let id = stored(CAM_KEY);
-      if(!id){
-        // camera names are only visible after permission: open the camera briefly, pick the multi-lens one, remember it
-        try{ (await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment" } })).getTracks().forEach(t => t.stop()); }catch(e){}
-        if(stale()) return;
-      }
       const best = await bestCamera();
+      if(stale()) return;
       if(best){ id = best.deviceId; store(CAM_KEY, id); }
       try{ await openStream(id, session); }
       catch(e){
         if(!id || stale()) throw e;
-        store(CAM_KEY, null); await closeStream(); await openStream(null, session);
+        store(CAM_KEY, null); await closeStream(); if(stale()) return; await openStream(null, session);
       }
-      if(stale()){ await closeStream(); return; }
+      if(stale()) return;
       watchTrack(session);
       await setupControls(session);
+      // On the first permission grant labels become available only after opening the camera.
+      if(!stale() && !best){ const chosen = await bestCamera(); if(chosen && !stale()) store(CAM_KEY, chosen.deviceId); }
     }catch(e){
-      await closeStream();
       if(stale()) return; // closed or paused meanwhile: that action shows its own state
-      camSession++;
+      camSession++; busy = false; done = false; closeStream();
       showScanner(false);
       say(cameraError(e), "warn");
       try{ $("camBtn").focus({ preventScroll:true }); }catch(_){}
@@ -1519,27 +1605,35 @@ button.wide{width:100%;margin-top:10px}
   // the camera track ends when iOS gives the camera to a call or another app
   function watchTrack(session){
     const t = camTrack();
-    try{ t && t.addEventListener("ended", () => { if(session === camSession) pauseCam(CAMERA_TEXT.interrupted); }); }catch(e){}
+    try{
+      if(!t) return;
+      const interrupted = () => { if(session === camSession) pauseCam(CAMERA_TEXT.interrupted); };
+      t.addEventListener("ended", interrupted);
+      let mutedTimer = null;
+      t.addEventListener("mute", () => { clearTimeout(mutedTimer); mutedTimer = setTimeout(() => { if(t.muted) interrupted(); }, 900); });
+      t.addEventListener("unmute", () => clearTimeout(mutedTimer));
+    }catch(e){}
   }
   function lightsOff(){
-    clearTimeout(focusTimer); endPause(); camSession++;
-    const t = torchOn && camTrack(); setTorchUi(false);
-    return t ? tryConstraints(t, { torch:false }) : Promise.resolve();
+    clearTimeout(focusTimer); endPause(); camSession++; done = false; busy = false;
+    setTorchUi(false); $("scanHint").textContent = HINT;
+    try{ $("fx").getAnimations({ subtree:true }).forEach(a => a.cancel()); }catch(e){}
+    // Stopping the tracks also releases the torch; do not await an optional constraint while backgrounding.
   }
   async function stopCam(){
     const open = !$("scanner").hidden;
-    await lightsOff();
-    await closeStream();
+    lightsOff(); const closing = closeStream();
     showScanner(false); $("camPaused").hidden = true; $("focusRing").hidden = true; $("fx").textContent = "";
     if(open) try{ $("camBtn").focus({ preventScroll:true }); }catch(e){}
+    await closing;
   }
   // leaves the scanner on screen with an explicit "Resume scanning"; the camera and torch are released
   async function pauseCam(text){
     if($("scanner").hidden) return;
-    await lightsOff();
-    await closeStream();
+    lightsOff(); const closing = closeStream();
     $("fx").textContent = ""; $("focusRing").hidden = true; $("torchBtn").hidden = true;
     $("camPausedText").textContent = text; $("camPaused").hidden = false;
+    await closing;
   }
   document.addEventListener("visibilitychange", () => { if(document.hidden) pauseCam(CAMERA_TEXT.background); });
   window.addEventListener("pagehide", () => pauseCam(CAMERA_TEXT.background));
@@ -1604,7 +1698,7 @@ button.wide{width:100%;margin-top:10px}
   function startNewList(){
     $("afterExport").hidden = true; $("batchForm").hidden = true;
     if(window.Navigation) window.Navigation.show("scan", { top:true });
-    if(batchItems().length === 0){ say("This list is still empty; scan codes into it."); return; }
+    if(batchItems().length === 0 && !CS.movementRows(S.batches[S.batchId]).length){ say("This list is still empty; scan codes into it."); return; }
     if(!canWriteState()) return;
     const b = S.batches[S.batchId];
     b.closedAt = new Date().toISOString(); touch(b);
@@ -1672,6 +1766,32 @@ button.wide{width:100%;margin-top:10px}
     if(!name || name === b.name || !canWriteState()) return;
     b.name = name; touch(b); persist(); render();
     say("List name: " + name, "ok");
+  };
+
+  // ---------- arrival / transfer details: stored and exported with their own list ----------
+  const movementLabel = () => { $("counterpartyLabel").textContent = $("movementType").value === "arrival" ? "From" : $("movementType").value === "transfer" ? "To" : "From / To"; };
+  $("movementType").onchange = movementLabel;
+  $("movementBtn").onclick = () => {
+    if(!canWriteState() || saveFailed) return;
+    const b = S.batches[S.batchId]; movementListId = b.id;
+    $("movementType").value = b.movementType || ""; $("counterparty").value = b.counterparty || ""; $("movedAt").value = b.movedAt || "";
+    movementLabel(); $("movementForm").hidden = false;
+  };
+  $("movementCancel").onclick = () => { $("movementForm").hidden = true; movementListId = null; };
+  $("movementForm").onsubmit = async e => {
+    e.preventDefault();
+    if(movementListId !== S.batchId || saveFailed || !canWriteState()) return;
+    const movementType = $("movementType").value, counterparty = $("counterparty").value.trim(), movedAt = $("movedAt").value;
+    if(!["", "arrival", "transfer"].includes(movementType) || !CS.validMovementDate(movedAt)){ say("Enter a valid date and time.", "warn"); return; }
+    const b = S.batches[movementListId];
+    if((b.movementType || "") === movementType && (b.counterparty || "") === counterparty && (b.movedAt || "") === movedAt){ $("movementForm").hidden = true; return; }
+    for(const [key, value] of Object.entries({ movementType, counterparty, movedAt })){ if(value) b[key] = value; else delete b[key]; }
+    touch(b); const saved = persist(), pending = diskSaved;
+    $("movementForm").hidden = true; movementListId = null;
+    if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    render();
+    const durable = saved && (!Platform.store || await pending);
+    say(durable ? "List details saved." : "List details could not be saved. Save a backup before closing the app.", durable ? "ok" : "warn");
   };
 
   // ---------- settings: stored with the lists (cs.state.v1), not part of the backup file ----------

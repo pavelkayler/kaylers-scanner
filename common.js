@@ -36,10 +36,27 @@
   CS.device = (rules, code) => { const r = CS.matchRule(rules, code); return r ? r.device : ""; };
   // The saved state's shape: lists, codes and rules keyed by id with the fields the app relies on.
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  // A local calendar value, independent of the scan/export time and the phone's later time zone.
+  CS.validMovementDate = value => {
+    if(value === "") return true;
+    if(typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
+    const [y,m,d,h,n] = value.match(/\d+/g).map(Number), date = new Date(0);
+    date.setUTCFullYear(y,m-1,d); date.setUTCHours(h,n,0,0);
+    return y > 0 && date.getUTCFullYear() === y && date.getUTCMonth() === m-1 && date.getUTCDate() === d && date.getUTCHours() === h && date.getUTCMinutes() === n;
+  };
+  CS.movementDate = value => CS.validMovementDate(value) && value ? value.slice(8,10) + "/" + value.slice(5,7) + "/" + value.slice(0,4) + ", " + value.slice(11) : "";
+  CS.movementRows = batch => {
+    const b = batch || {}, transfer = b.movementType === "transfer", rows = [];
+    if(b.movementType) rows.push(["Movement", transfer ? "Transfer" : "Arrival"]);
+    if(b.counterparty) rows.push([b.movementType ? transfer ? "To" : "From" : "From / To", b.counterparty]);
+    if(b.movedAt) rows.push([b.movementType ? transfer ? "Transfer date and time" : "Arrival date and time" : "Date and time", CS.movementDate(b.movedAt)]);
+    return rows;
+  };
   CS.validRecord = (kind, o) => {
     if(!isObj(o) || typeof o.id !== "string" || (o.updatedAt !== undefined && !Number.isFinite(o.updatedAt))) return false;
     return kind === "items" ? typeof o.code === "string" && typeof o.time === "string" :
-      kind === "batches" ? typeof o.name === "string" : typeof o.pattern === "string" && typeof o.device === "string";
+      kind === "batches" ? typeof o.name === "string" && (o.movementType === undefined || ["", "arrival", "transfer"].includes(o.movementType)) &&
+        (o.counterparty === undefined || typeof o.counterparty === "string") && (o.movedAt === undefined || CS.validMovementDate(o.movedAt)) : typeof o.pattern === "string" && typeof o.device === "string";
   };
   // A disk copy written by the iOS app (v31+) always holds the whole state: all three collections, its revision and an
   // open list that exists. Anything less is a damaged copy, never "a newer, emptier inventory".
@@ -72,6 +89,7 @@
       [batch ? batch.name : ""],
       ["Scan date and time", CS.period(items)],
       ["Total codes", items.length],
+      ...CS.movementRows(batch),
       [],
       ["Device", "Code", "Code type", "Time"],
       ...items.map(it => [CS.device(rules, it.code), it.code, CS.formatLabel(it.format), new Date(it.time).toLocaleTimeString(CS.LOCALE)])

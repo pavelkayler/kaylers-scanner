@@ -8,13 +8,14 @@
   const positions = { scan:0, lists:0, devices:0, settings:0 };
   let active = "scan";
   let field = null, keyboardOpen = false, pointerEditing = false, normalHeight = visibleHeight(), typingHeight = normalHeight, focusTimer = null;
-  let viewportFrame = 0, keyboardTimer = null, dockHeight = 0;
+  let viewportFrame = 0, keyboardTimer = null, pointerTimer = null, dockHeight = 0;
   function visibleHeight(){
     const view = window.visualViewport;
     return view ? view.height * view.scale : innerHeight;
   }
   function editor(element){
     if(!element || element.disabled || element.readOnly) return null;
+    if(!element.isConnected || !element.getClientRects().length) return null;
     if(element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "SELECT") return element;
     return element.tagName === "INPUT" && /^(text|search|email|tel|url|password|number|date|time|datetime-local|month|week)$/.test(element.type) ? element : null;
   }
@@ -52,7 +53,7 @@
   }
   function viewport(){
     viewportFrame = 0;
-    const height = visibleHeight();
+    const scanner = root.hasAttribute("data-scanner-open"), height = scanner ? innerHeight : visibleHeight();
     const reduced = typingHeight - height > 100;
     if(field && reduced) keyboardOpen = true;
     clearTimeout(keyboardTimer);
@@ -69,7 +70,8 @@
     }
     if(!field && !keyboardOpen) normalHeight = height;
     syncDock();
-    const values = { "--app-height":height + "px", "--app-top":(window.visualViewport ? window.visualViewport.offsetTop : 0) + "px" };
+    const offset = !scanner && (field || keyboardOpen) && window.visualViewport ? window.visualViewport.offsetTop : 0;
+    const values = { "--app-height":height + "px", "--app-top":offset + "px" };
     for(const [key, value] of Object.entries(values)) if(root.style.getPropertyValue(key) !== value) root.style.setProperty(key, value);
     keepFieldVisible();
   }
@@ -80,7 +82,18 @@
     syncDock(); queueViewport();
   }
   function finishPointer(){
+    clearTimeout(pointerTimer);
     if(pointerEditing){ pointerEditing = false; focusChanged(); }
+  }
+  function resetTransient(){
+    clearTimeout(focusTimer); clearTimeout(keyboardTimer); clearTimeout(pointerTimer);
+    if(document.activeElement && editor(document.activeElement)) document.activeElement.blur();
+    field = null; keyboardOpen = false; pointerEditing = false;
+    normalHeight = typingHeight = visibleHeight();
+    // Safari can leave the outer document panned after an editor or an interrupted touch.
+    // The app's own scroller (and each tab's position) stays intact.
+    window.scrollTo(0,0);
+    syncDock(); queueViewport();
   }
   function show(page, options = {}){
     if(!pages[page] || !document.getElementById("scanner").hidden) return;
@@ -97,8 +110,9 @@
     scroll.scrollTop = options.top ? 0 : positions[page];
   }
   for(const page of Object.keys(pages)) document.getElementById("tab-" + page).onclick = () => show(page);
-  window.Navigation = { show };
-  show("scan"); measureManual(); viewport();
+  window.Navigation = { show, resetTransient };
+  try{ history.scrollRestoration = "manual"; }catch(e){}
+  show("scan", { top:true }); measureManual(); viewport();
   if(typeof ResizeObserver === "function"){
     new ResizeObserver(measure).observe(dock);
     new ResizeObserver(measureManual).observe(manual);
@@ -109,10 +123,20 @@
     window.visualViewport.addEventListener("scroll", queueViewport);
   }
   // Focusing Save/Cancel blurs the input before click. Keep the layout steady until that tap finishes.
-  document.addEventListener("pointerdown", () => { pointerEditing = !!field; }, true);
+  document.addEventListener("pointerdown", () => {
+    pointerEditing = !!field;
+    clearTimeout(pointerTimer); pointerTimer = setTimeout(finishPointer,1500);
+  }, true);
   document.addEventListener("pointerup", () => { requestAnimationFrame(finishPointer); }, true);
   document.addEventListener("pointercancel", finishPointer, true);
   document.addEventListener("click", finishPointer);
+  addEventListener("blur", () => {
+    finishPointer();
+    // A native select/date picker can blur the window without backgrounding the app; keep its editor alive.
+    if(document.hidden || !editor(document.activeElement)) resetTransient();
+  });
+  addEventListener("pageshow", resetTransient);
+  document.addEventListener("visibilitychange", () => { if(document.hidden) resetTransient(); else queueViewport(); });
   document.addEventListener("focusin", () => { clearTimeout(focusTimer); focusChanged(); });
   document.addEventListener("focusout", () => {
     clearTimeout(focusTimer);

@@ -1,6 +1,30 @@
 // Extra image-only attempts for damaged labels. No text guessing or relaxed checksum checks.
 (function(root){
   "use strict";
+  // Local contrast for washed-out QR labels under uneven light. Keep the image dimensions/geometry unchanged.
+  // Interpolate neighbouring tiles, so artificial tile edges do not become finder patterns.
+  function enhanceQr(image){
+    const { width:w, height:h, data:d } = image, size=32, cols=Math.ceil(w/size), rows=Math.ceil(h/size);
+    const grey=new Uint8Array(w*h), low=new Uint8Array(cols*rows), high=new Uint8Array(cols*rows);
+    low.fill(255);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x, n=(77*d[i*4]+150*d[i*4+1]+29*d[i*4+2])>>8, tile=(y>>5)*cols+(x>>5);
+      grey[i]=n; low[tile]=Math.min(low[tile],n); high[tile]=Math.max(high[tile],n);
+    }
+    const out=new ImageData(w,h), a=out.data, left=new Uint16Array(w), mix=new Float32Array(w);
+    for(let x=0;x<w;x++){ const tx=Math.max(0,Math.min(cols-1,x/size-.5)); left[x]=Math.floor(tx); mix[x]=tx-left[x]; }
+    for(let y=0;y<h;y++){
+      const ty=Math.max(0,Math.min(rows-1,y/size-.5)), y0=Math.floor(ty), y1=Math.min(rows-1,y0+1), dy=ty-y0;
+      for(let x=0;x<w;x++){
+        const x0=left[x], x1=Math.min(cols-1,x0+1), dx=mix[x], t0=y0*cols, t1=y1*cols;
+        const lo=(low[t0+x0]*(1-dx)+low[t0+x1]*dx)*(1-dy)+(low[t1+x0]*(1-dx)+low[t1+x1]*dx)*dy;
+        const hi=(high[t0+x0]*(1-dx)+high[t0+x1]*dx)*(1-dy)+(high[t1+x0]*(1-dx)+high[t1+x1]*dx)*dy;
+        const value=hi-lo>=6 ? Math.max(0,Math.min(255,(grey[y*w+x]-lo)*255/(hi-lo))) : grey[y*w+x];
+        const i=(y*w+x)*4; a[i]=a[i+1]=a[i+2]=value; a[i+3]=255;
+      }
+    }
+    return out;
+  }
   function smoothLines(image, axis){
     const { width:w, height:h, data:d } = image, grey = new Uint8Array(w * h);
     for(let i=0;i<grey.length;i++) grey[i] = (77*d[i*4] + 150*d[i*4+1] + 29*d[i*4+2]) >> 8;
@@ -84,5 +108,5 @@
     }
     return { next };
   }
-  root.ScanRecovery = { smoothLines, unbend, readCurved };
+  root.ScanRecovery = { enhanceQr, smoothLines, unbend, readCurved };
 })(globalThis);
