@@ -289,8 +289,8 @@ button.wide{width:100%;margin-top:10px}
       <select id="movementType"><option value="">Not specified</option><option value="arrival">Arrival</option><option value="transfer">Transfer</option></select>
       <label id="counterpartyLabel" for="counterparty">From / To</label>
       <input id="counterparty" maxlength="160" autocomplete="off" placeholder="Person or organization">
-      <label for="movedAt">Date and time</label>
-      <input id="movedAt" type="datetime-local" step="60">
+      <label for="movedAt">Date</label>
+      <input id="movedAt" type="date">
       <div class="pair"><button id="movementSave" type="submit" class="primary">Save</button><button id="movementCancel" type="button" class="ghost">Cancel</button></div>
     </form>
     <div class="panel" id="afterExport" style="margin-top:12px" hidden>
@@ -341,7 +341,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v64</span></p>
+  <p>Kayler's Scanner <span class="ver">v65</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -1774,7 +1774,7 @@ button.wide{width:100%;margin-top:10px}
   $("movementBtn").onclick = () => {
     if(!canWriteState() || saveFailed) return;
     const b = S.batches[S.batchId]; movementListId = b.id;
-    $("movementType").value = b.movementType || ""; $("counterparty").value = b.counterparty || ""; $("movedAt").value = b.movedAt || "";
+    $("movementType").value = b.movementType || ""; $("counterparty").value = b.counterparty || ""; $("movedAt").value = CS.movementDay(b.movedAt || "") || "";
     movementLabel(); $("movementForm").hidden = false;
   };
   $("movementCancel").onclick = () => { $("movementForm").hidden = true; movementListId = null; };
@@ -1782,7 +1782,7 @@ button.wide{width:100%;margin-top:10px}
     e.preventDefault();
     if(movementListId !== S.batchId || saveFailed || !canWriteState()) return;
     const movementType = $("movementType").value, counterparty = $("counterparty").value.trim(), movedAt = $("movedAt").value;
-    if(!["", "arrival", "transfer"].includes(movementType) || !CS.validMovementDate(movedAt)){ say("Enter a valid date and time.", "warn"); return; }
+    if(!["", "arrival", "transfer"].includes(movementType) || !CS.validMovementDate(movedAt)){ say("Enter a valid date.", "warn"); return; }
     const b = S.batches[movementListId];
     if((b.movementType || "") === movementType && (b.counterparty || "") === counterparty && (b.movedAt || "") === movedAt){ $("movementForm").hidden = true; return; }
     for(const [key, value] of Object.entries({ movementType, counterparty, movedAt })){ if(value) b[key] = value; else delete b[key]; }

@@ -39,24 +39,27 @@
   // A local calendar value, independent of the scan/export time and the phone's later time zone.
   CS.validMovementDate = value => {
     if(value === "") return true;
-    if(typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
-    const [y,m,d,h,n] = value.match(/\d+/g).map(Number), date = new Date(0);
-    date.setUTCFullYear(y,m-1,d); date.setUTCHours(h,n,0,0);
-    return y > 0 && date.getUTCFullYear() === y && date.getUTCMonth() === m-1 && date.getUTCDate() === d && date.getUTCHours() === h && date.getUTCMinutes() === n;
+    if(typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [y,m,d] = value.split("-").map(Number), date = new Date(0);
+    date.setUTCFullYear(y,m-1,d);
+    return y > 0 && date.getUTCFullYear() === y && date.getUTCMonth() === m-1 && date.getUTCDate() === d;
   };
-  CS.movementDate = value => CS.validMovementDate(value) && value ? value.slice(8,10) + "/" + value.slice(5,7) + "/" + value.slice(0,4) + ", " + value.slice(11) : "";
+  // v64 stored a local date/time. Keep those inventories/backups readable; display and edit only their date.
+  CS.movementDay = value => CS.validMovementDate(value) ? value :
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) && CS.validMovementDate(value.slice(0,10)) ? value.slice(0,10) : null;
+  CS.movementDate = value => { const day = CS.movementDay(value); return day ? day.slice(8,10) + "/" + day.slice(5,7) + "/" + day.slice(0,4) : ""; };
   CS.movementRows = batch => {
     const b = batch || {}, transfer = b.movementType === "transfer", rows = [];
     if(b.movementType) rows.push(["Movement", transfer ? "Transfer" : "Arrival"]);
     if(b.counterparty) rows.push([b.movementType ? transfer ? "To" : "From" : "From / To", b.counterparty]);
-    if(b.movedAt) rows.push([b.movementType ? transfer ? "Transfer date and time" : "Arrival date and time" : "Date and time", CS.movementDate(b.movedAt)]);
+    if(b.movedAt) rows.push([b.movementType ? transfer ? "Transfer date" : "Arrival date" : "Date", CS.movementDate(b.movedAt)]);
     return rows;
   };
   CS.validRecord = (kind, o) => {
     if(!isObj(o) || typeof o.id !== "string" || (o.updatedAt !== undefined && !Number.isFinite(o.updatedAt))) return false;
     return kind === "items" ? typeof o.code === "string" && typeof o.time === "string" :
       kind === "batches" ? typeof o.name === "string" && (o.movementType === undefined || ["", "arrival", "transfer"].includes(o.movementType)) &&
-        (o.counterparty === undefined || typeof o.counterparty === "string") && (o.movedAt === undefined || CS.validMovementDate(o.movedAt)) : typeof o.pattern === "string" && typeof o.device === "string";
+        (o.counterparty === undefined || typeof o.counterparty === "string") && (o.movedAt === undefined || CS.movementDay(o.movedAt) !== null) : typeof o.pattern === "string" && typeof o.device === "string";
   };
   // A disk copy written by the iOS app (v31+) always holds the whole state: all three collections, its revision and an
   // open list that exists. Anything less is a damaged copy, never "a newer, emptier inventory".
