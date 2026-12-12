@@ -3,8 +3,8 @@
 // background and waits; the page offers "Update now" (message "skipWaiting"), otherwise it takes over at the next cold start.
 // The app sends nothing anywhere.
 // keep in step with the version shown in the header of index.html
-const CACHE = "cs-app-v68";
-const FILES = ["index.html", "common.js", "platform.js", "portrait.js", "navigation.js", "scan-recovery.js", "vendor/html5-qrcode.min.js", "vendor/xlsx.full.min.js",
+const CACHE = "cs-app-v69";
+const FILES = ["index.html", "common.js", "platform.js", "portrait.js", "navigation.js", "scan-recovery.js", "scan-photos.js", "vendor/html5-qrcode.min.js", "vendor/xlsx.full.min.js",
   "vendor/zxing-reader.js", "vendor/zxing_reader.wasm",
   "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 // pages linked from About; they open offline too

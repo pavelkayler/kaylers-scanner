@@ -2,7 +2,7 @@
 (function(root){
   "use strict";
   // Estimate the direction across the bars from gradients, then sample a thin band in that direction.
-  // Projective hypotheses compensate changing module widths when a label faces away from the camera.
+  // v69 keeps rotation-only geometry after false serial reports in v68; no projective module-width warping.
   function linearAngles(image){
     const {width:w,height:h,data:d}=image, bins=new Float64Array(36), cx=new Float64Array(36), sy=new Float64Array(36);
     const grey=(x,y)=>{const i=(y*w+x)*4;return (77*d[i]+150*d[i+1]+29*d[i+2])/256;};
@@ -29,7 +29,7 @@
     }
     return peaks.map(p=>p.angle);
   }
-  function linearBand(image,angle,offset,q){
+  function linearBand(image,angle,offset){
     const {width:w,height:h,data:d}=image,ux=Math.cos(angle),uy=Math.sin(angle),nx=-uy,ny=ux;
     const distance=offset*(Math.abs(nx)*w+Math.abs(ny)*h)/2,px=(w-1)/2+nx*distance,py=(h-1)/2+ny*distance;
     let lo=-Infinity,hi=Infinity;
@@ -44,7 +44,7 @@
       const t=lo+(hi-lo)*x/(rawWidth-1),sx=Math.round(px+ux*t),sy=Math.round(py+uy*t),i=(Math.max(0,Math.min(h-1,sy))*w+Math.max(0,Math.min(w-1,sx)))*4;
       const n=(77*d[i]+150*d[i+1]+29*d[i+2])/256;profile[x]=n;min=Math.min(min,n);max=Math.max(max,n);
     }
-    // Warp the label itself, rather than the surrounding empty camera frame. Keep a quiet margin at both ends.
+    // Crop the label rather than its surrounding empty frame. Keep a quiet margin at both ends.
     const threshold=(min+max)/2,inverted=(profile[0]+profile[rawWidth-1])/2<threshold;
     let first=-1,last=-1,transitions=0,previous=false;
     for(let x=0;x<rawWidth;x++){
@@ -58,7 +58,7 @@
     }
     const width=Math.min(1920,Math.ceil((hi-lo)*2)),height=32,out=new ImageData(width,height),a=out.data;
     const point=(x,y)=>{
-      const s=Math.max(0,Math.min(1,x/(width-1))),t=lo+(hi-lo)*(1+q)*s/(1+q*s),v=(y/height-.5)*8;
+      const s=Math.max(0,Math.min(1,x/(width-1))),t=lo+(hi-lo)*s,v=(y/height-.5)*8;
       return {x:Math.max(0,Math.min(w-1,px+ux*t+nx*v)),y:Math.max(0,Math.min(h-1,py+uy*t+ny*v))};
     };
     for(let x=0;x<width;x++){
@@ -78,13 +78,13 @@
     if(state.angle!==undefined&&Math.cos(angles[0]-state.angle)<0)angles[0]+=Math.PI;
     const difference=state.angle===undefined?Infinity:Math.abs(Math.sin(angles[0]-state.angle));
     let next=difference>.18||state.width!==image.width||state.height!==image.height?0:state.next||0;
-    const warps=[0,-.5,.5,-.75,1,2],offsets=[0,-.3,.3,-.6,.6],began=Date.now();
+    const offsets=[0,-.3,.3,-.6,.6],began=Date.now();
     for(let n=0;n<2;n++){
       if(!active()||(n&&Date.now()-began>100))break;
-      const i=next++%(angles.length*warps.length*offsets.length),q=warps[i%warps.length];
-      const offset=offsets[Math.floor(i/warps.length)%offsets.length],angle=angles[Math.floor(i/(warps.length*offsets.length))];
+      const i=next++%(angles.length*offsets.length);
+      const offset=offsets[i%offsets.length],angle=angles[Math.floor(i/offsets.length)];
       await new Promise(resolve=>setTimeout(resolve,0));if(!active())break;
-      const band=linearBand(image,angle,offset,q);if(!band)continue;
+      const band=linearBand(image,angle,offset);if(!band)continue;
       const results=await read(band.image,{formats:["EAN13","EAN8","UPCA","UPCE","Code128"],tryHarder:true,tryRotate:true,tryInvert:true,tryDownscale:false,maxNumberOfSymbols:1});
       if(!active())break;
       const r=results.find(r=>r.isValid&&r.text&&r.position);if(!r)continue;

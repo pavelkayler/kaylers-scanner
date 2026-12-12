@@ -68,7 +68,7 @@
   };
   CS.validRecord = (kind, o) => {
     if(!isObj(o) || typeof o.id !== "string" || (o.updatedAt !== undefined && !Number.isFinite(o.updatedAt))) return false;
-    return kind === "items" ? typeof o.code === "string" && typeof o.time === "string" :
+    return kind === "items" ? typeof o.code === "string" && typeof o.time === "string" && (o.photo===undefined||typeof o.photo==="boolean") :
       kind === "batches" ? typeof o.name === "string" && (o.movementType === undefined || ["", "arrival", "transfer"].includes(o.movementType)) &&
         (o.counterparty === undefined || typeof o.counterparty === "string") && (o.movedAt === undefined || CS.movementDay(o.movedAt) !== null) : typeof o.pattern === "string" && typeof o.device === "string";
   };

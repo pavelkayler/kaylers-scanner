@@ -142,6 +142,13 @@ button:disabled{opacity:.45;cursor:default}
 #serialAudit summary{min-height:44px;padding:12px 0;cursor:pointer}
 #serialSearchForm{display:flex;gap:8px;margin-top:12px}
 #serialSearchInput{min-width:0;flex:1}
+.photo-viewer{position:fixed;inset:0;z-index:80;overflow:auto;background:var(--bg);padding:calc(var(--safe-top,env(safe-area-inset-top,0px)) + 16px) 16px calc(var(--safe-bottom,env(safe-area-inset-bottom,0px)) + 16px);display:grid;align-content:start;gap:12px;overscroll-behavior:contain}
+.photo-viewer img{display:block;width:calc(100% * var(--photo-zoom,1));max-width:none;height:auto;background:#111}
+#photoPan{overflow:auto;max-height:70vh;border-radius:10px;touch-action:pan-x pan-y}
+#photoZoomValue{align-self:center;min-width:4rem;text-align:center}
+.photo-viewer p{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.photo-viewer button{min-height:44px}
+button.code{display:block;width:100%;text-align:left;padding:6px 0;border:0;background:none;color:var(--ink);min-height:44px;border-radius:0}
 .movement-form{display:grid;gap:8px;margin-top:12px}
 .movement-form input,.movement-form select{width:100%;min-width:0;max-width:100%;min-height:44px}
 .movement-form select{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
@@ -245,6 +252,7 @@ button.wide{width:100%;margin-top:10px}
 </header>
 <div class="update" id="updateBar" role="status" hidden><span>A new version is ready.</span><button id="updateBtn" type="button">Update now</button></div>
 <div class="notice" id="notice" role="alert" hidden><span id="noticeText"></span><button id="noticeBtn" type="button" hidden></button></div>
+<div class="notice" id="photoNotice" role="alert" hidden><span>The serial was kept, but its photo could not be saved. View the photo and save it to Files before closing the app, or retry. New camera scans are stopped.</span><button id="photoRetry" type="button">Retry photo saving</button><button id="photoRescue" type="button">View unsaved photo</button></div>
 
 <section id="scanPage" data-view="scan" aria-label="Scanner">
 <section class="serial-panel" id="serialReport" role="alert" hidden>
@@ -321,7 +329,7 @@ button.wide{width:100%;margin-top:10px}
   <div class="lists" id="lists"></div>
   <button id="allExcelBtn" type="button" class="wide">Export all lists to Excel</button>
   <h3 class="label sub">Backup</h3>
-  <p class="hint">One file with all lists and the device catalog. Save it to Files to keep your data safe or to move it to another phone.</p>
+  <p class="hint">One file with all lists and the device catalog. Scan photos stay on this phone and are not included; open a serial to save its photo separately. Save the backup to Files to keep your records safe or to move them to another phone.</p>
   <button id="backupBtn" type="button" class="wide">Save backup</button>
   <p class="hint">Restore from a backup: a preview comes first; after you confirm, only lists and codes this phone does not have are added. Current data is not changed.</p>
   <input id="backupFile" type="file" accept=".json,application/json" aria-label="Backup file" style="width:100%">
@@ -355,7 +363,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v68</span></p>
+  <p>Kayler's Scanner <span class="ver">v69</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -395,12 +403,19 @@ button.wide{width:100%;margin-top:10px}
   <label id="hapticLabel" aria-hidden="true" style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
 </div>
 
+<section class="photo-viewer" id="photoViewer" role="dialog" aria-modal="true" aria-label="Scan photo" tabindex="-1" hidden>
+  <div class="pair"><button id="photoClose" type="button">Close photo</button><button id="photoSave" type="button" disabled>Save photo</button></div>
+  <p id="photoCaption"></p><p id="photoStatus" role="status"></p>
+  <div class="pair"><button id="photoZoomOut" type="button" aria-label="Zoom photo out">−</button><span id="photoZoomValue" aria-live="polite">100%</span><button id="photoZoomIn" type="button" aria-label="Zoom photo in">+</button></div>
+  <div id="photoPan"><img id="photoImage" alt="Original camera view of the scanned label and surrounding printed text" hidden></div>
+</section>
 <script src="vendor/html5-qrcode.min.js"></script>
 <script src="vendor/zxing-reader.js"></script>
 <script src="scan-recovery.js"></script>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="common.js"></script>
 <script src="platform.js"></script>
+<script src="scan-photos.js"></script>
 <script src="navigation.js"></script>
 <script>
 (function(){
@@ -557,11 +572,13 @@ button.wide{width:100%;margin-top:10px}
     });
     return;
   }
-  let lastStateRaw = rawState, saveFailed = false, diskSaved = Promise.resolve(true), bulkSaving = false; // diskSaved: the iOS app's last disk write
+  let lastStateRaw = rawState, saveFailed = false, diskSaved = Promise.resolve(true), bulkSaving = false;
+  let photoFailure = null, scanSaved = Promise.resolve(true);
+  const photoJobs = new Map();
   function blockInstance(text){
     instanceBlocked = text;
     stopCam().catch(() => {});
-    for(const el of document.querySelectorAll("button, input, select, textarea")) if(el.id !== "noticeBtn") el.disabled = true;
+    for(const el of document.querySelectorAll("button, input, select, textarea")) if(!["noticeBtn","photoClose","photoSave"].includes(el.id)) el.disabled = true;
     renderNotice();
   }
   function canWriteState(){
@@ -588,7 +605,8 @@ button.wide{width:100%;margin-top:10px}
   }
   function renderNotice(){
     const stop = saveFailed || !!instanceBlocked;
-    $("camBtn").disabled = $("manualInput").disabled = stop;
+    $("manualInput").disabled = stop; $("camBtn").disabled = stop || !!photoFailure;
+    $("photoNotice").hidden = !photoFailure;
     $("bulkInput").disabled = $("bulkAdd").disabled = stop || bulkSaving;
     for(const id of ["movementBtn", "movementType", "counterparty", "movedAt", "movementSave"]) $(id).disabled = stop;
     if(stop) $("backupConfirm").disabled = true;
@@ -634,7 +652,8 @@ button.wide{width:100%;margin-top:10px}
     $("serialReportText").textContent = blocked ? (storedIssue ? "Saved records need review. " : "Not added. ") + "Each serial may have one arrival and one transfer. Classify earlier lists if their movement is not specified." : rows.length ? "Previous records for this serial:" : "No records for this serial on this phone.";
     const box = $("serialReportRows"); box.textContent = "";
     for(const row of rows.slice(0,shown)){
-      const li = document.createElement("li"); li.append(row.item.code + ": " + serialLine(row), " ", btn("Open list", "ghost", () => openList(row.batch.id))); box.appendChild(li);
+      const li = document.createElement("li"); li.append(row.item.code + ": " + serialLine(row), " ", btn("Open list", "ghost", () => openList(row.batch.id)));
+      if(row.item.photo)li.appendChild(btn("View photo", "ghost", () => openPhoto(row.item)));box.appendChild(li);
     }
     if(rows.length > shown){ const li = document.createElement("li"); li.appendChild(btn("Show more", "ghost", () => reportSerial(code,rows,blocked,storedIssue,shown+50))); box.appendChild(li); }
     if(blocked) say((storedIssue ? "Review serial: " : "Not added: ") + code + ". " + rows.slice(0,3).map(serialLine).join("; "), "warn");
@@ -653,7 +672,7 @@ button.wide{width:100%;margin-top:10px}
     if(issues.length > auditShown) box.appendChild(btn("Show more", "ghost", () => { auditShown += 20; renderSerialAudit(); }));
   }
 
-  function addCode(code, format, buzzed){
+  function addCode(code, format, buzzed, photo){
     if(!canWriteState()) return false;
     if(saveFailed && !persist()){ renderNotice(); return false; }
     code = String(code).trim();
@@ -661,10 +680,24 @@ button.wide{width:100%;margin-top:10px}
     const history = CS.serialIndex(S.items,S.batches).get(code) || [];
     if(CS.serialBlocked(history,S.batchId,S.batches[S.batchId].movementType).length){ reportSerial(code,history,true); return; }
     const it = { id: CS.uid(), batchId: S.batchId, code, format: fmtName(format) || "Manual", time: new Date().toISOString() };
+    if(photo)it.photo = true;
     touch(it); S.items[it.id] = it; freshId = it.id;
     const saved = persist();
-    // iOS app: "Added" and the sound wait for the disk copy (diskSaved); the web app has saved it already
-    if(saved && Platform.store) diskSaved.then(ok => { if(ok){ beep(!buzzed); say("Added: " + code, "ok"); }
+    scanSaved = saved && Platform.store ? diskSaved : Promise.resolve(saved);
+    if(photo){
+      const durable = scanSaved;
+      scanSaved = Promise.all([durable,Promise.resolve(photo).catch(() => null)]).then(async ([ok,blob]) => {
+        const stored = blob && window.ScanPhotos && await ScanPhotos.put(it.id,blob);
+        if(!S.items[it.id]){ if(window.ScanPhotos)await ScanPhotos.remove(it.id);return false; }
+        if(!stored){ photoFailure=it;renderNotice();stopCam().catch(() => {});say("Serial kept, but its photo was not saved. View/save the photo or retry before closing the app.","warn"); }
+        return !!(ok && stored);
+      });
+      photoJobs.set(it.id,scanSaved);scanSaved.then(()=>photoJobs.delete(it.id),()=>photoJobs.delete(it.id));
+      say("Saving serial and label photo…");
+    }
+    // Every scan success signal waits for both the inventory and the evidence photo.
+    if(saved && (Platform.store || photo)) scanSaved.then(ok => { if(ok && S.items[it.id]){ beep(!buzzed); say("Added: " + code, "ok"); }
+      else if(photoFailure && photoFailure.id===it.id) return;
       else say("The code " + code + " was not saved: the phone could not store it. Save a backup now.", "warn"); });
     else if(saved){ beep(!buzzed); say("Added: " + code, "ok"); }
     else stopCam().catch(() => {});
@@ -672,6 +705,62 @@ button.wide{width:100%;margin-top:10px}
     if(history.length) reportSerial(code,history,false);
     return saved;
   }
+
+  let photoToken=0,photoUrl=null,photoBlob=null,photoItem=null,photoFocus=null,photoZoom=1;
+  function setPhotoZoom(value){
+    photoZoom=Math.max(1,Math.min(4,value));$("photoPan").style.setProperty("--photo-zoom",photoZoom);
+    $("photoZoomValue").textContent=Math.round(photoZoom*100)+"%";$("photoZoomOut").disabled=photoZoom===1;$("photoZoomIn").disabled=photoZoom===4;
+  }
+  $("photoZoomOut").onclick=()=>setPhotoZoom(photoZoom-.5);$("photoZoomIn").onclick=()=>setPhotoZoom(photoZoom+.5);
+  function closePhoto(){
+    photoToken++;$("photoViewer").hidden=true;$("photoImage").hidden=true;$("photoImage").removeAttribute("src");
+    if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;photoBlob=null;photoItem=null;
+    $("appScroll").inert=false;$("bottomBar").inert=false;
+    try{if(photoFocus&&photoFocus.isConnected)photoFocus.focus({preventScroll:true});}catch(e){}
+  }
+  async function openPhoto(it){
+    photoFocus=document.activeElement;await stopCam();
+    const token=++photoToken;photoItem=it;photoBlob=null;
+    if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;
+    $("photoViewer").hidden=false;$("photoImage").hidden=true;$("photoSave").disabled=true;
+    setPhotoZoom(1);$("photoPan").scrollTop=0;$("photoPan").scrollLeft=0;
+    $("photoCaption").textContent=it.code+"\n"+serialLine({item:it,batch:S.batches[it.batchId]||{name:"Deleted list"}});
+    $("photoStatus").textContent="Loading scan photo…";
+    $("appScroll").inert=true;$("bottomBar").inert=true;$("photoClose").focus();
+    try{
+      if(photoJobs.has(it.id))await photoJobs.get(it.id);
+      const blob=window.ScanPhotos&&await ScanPhotos.get(it.id);
+      if(token!==photoToken)return;
+      if(!blob)throw new Error("Missing photo");
+      photoBlob=blob;photoUrl=URL.createObjectURL(blob);$("photoImage").src=photoUrl;$("photoImage").hidden=false;$("photoSave").disabled=false;
+      $("photoStatus").textContent=ScanPhotos.isPending(it.id)?"This photo is only in memory. Save it to Files before closing the app.":"Saved on this phone. Photos are not included in the JSON backup.";
+    }catch(e){if(token===photoToken)$("photoStatus").textContent="No readable photo on this phone. Older/manual records and JSON backups do not contain scan photos.";}
+  }
+  $("photoImage").onerror=()=>{ $("photoStatus").textContent="The stored photo could not be displayed. Save it to Files for recovery."; };
+  $("photoClose").onclick=closePhoto;
+  $("photoViewer").addEventListener("keydown",e=>{
+    if(e.key==="Escape"){e.preventDefault();closePhoto();}
+    if(e.key==="Tab"){
+      const buttons=[$("photoClose"),$("photoSave"),$("photoZoomOut"),$("photoZoomIn")].filter(b=>!b.disabled),first=buttons[0],last=buttons[buttons.length-1];
+      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    }
+  });
+  $("photoSave").onclick=async()=>{
+    if(!photoBlob||!photoItem)return;
+    const name="scan_"+photoItem.code.replace(/[^\w-]/g,"_").slice(0,60)+"_"+CS.stamp()+".jpg",blob=photoBlob,token=photoToken;
+    const outcome=await deliver(name,()=>blob);sayDelivered(outcome,name,"Could not export this photo.");
+    if(token===photoToken&&!$("photoViewer").hidden)$("photoStatus").textContent=outcome==="shared"||outcome==="downloaded"?"Photo handed to Files/share sheet.":"Photo export canceled or failed. The photo stays on this phone.";
+  };
+  $("photoRescue").onclick=()=>{if(photoFailure)openPhoto(photoFailure);};
+  $("photoRetry").onclick=async()=>{
+    if(!window.ScanPhotos||!photoFailure||!canWriteState())return;$("photoRetry").disabled=true;
+    try{
+      const it=photoFailure,ok=await ScanPhotos.retry(),blob=await ScanPhotos.get(it.id).catch(()=>null);
+      if(!S.items[it.id]||(ok&&blob&&!ScanPhotos.isPending(it.id))){photoFailure=null;renderNotice();say("Photo saving is ready. Camera scans can continue.","ok");}
+      else say(blob?"The photo still could not be saved. View it and save it to Files before closing the app.":"No photo was captured. Delete this record and scan the label again.","warn");
+    }finally{$("photoRetry").disabled=false;}
+  };
 
   // Only the newest rows of the open list are drawn (more on request): rebuilding thousands of rows on every scan
   // took most of the time per scan with 10,000 codes. Counts, copy, Excel and backups always use every code.
@@ -708,7 +797,8 @@ button.wide{width:100%;margin-top:10px}
       const li = document.createElement("li");
       if(it.id === freshId) li.className = "fresh";
       const body = document.createElement("div"); body.style.minWidth = "0";
-      const c = document.createElement("div"); c.className = "code";
+      const c = document.createElement(it.photo ? "button" : "div"); c.className = "code";
+      if(it.photo){ c.type="button";c.setAttribute("aria-label","View scan photo for " + it.code);c.onclick=()=>openPhoto(it); }
       const rule = CS.matchRule(rules, it.code);
       const hl = editing === it.id && editMode === "prefix" ? Math.min(editN, it.code.length) : rule && rule.type === "prefix" ? rule.pattern.length : 0;
       if(hl){ const p = document.createElement("span"); p.className = "pfx"; p.textContent = it.code.slice(0, hl); c.append(p, it.code.slice(hl)); }
@@ -892,6 +982,9 @@ button.wide{width:100%;margin-top:10px}
     if(!it || !canWriteState()) return;
     delete S.items[id];
     if(!persist()){ S.items[id] = it; render(); return; } // not deleted: the phone could not save it
+    const deletionSaved = Platform.store ? diskSaved : Promise.resolve(true);
+    if(photoFailure&&photoFailure.id===id)photoFailure=null;
+    if(it.photo&&window.ScanPhotos)setTimeout(async()=>{if(await deletionSaved&&!S.items[id])ScanPhotos.remove(id);},UNDO_MS+500);
     $("serialReport").hidden = true;
     undo = it; clearTimeout(undoTimer); undoTimer = setTimeout(endUndo, UNDO_MS);
     $("undoText").textContent = "Code " + it.code + " deleted."; $("undoBar").hidden = false;
@@ -928,11 +1021,17 @@ button.wide{width:100%;margin-top:10px}
     deleting = null;
     const b = S.batches[id];
     if(!b || !canWriteState()) return;
-    for(const [iid, it] of Object.entries(S.items)) if(it.batchId === id) delete S.items[iid];
+    const photos=[];
+    for(const [iid, it] of Object.entries(S.items)) if(it.batchId === id){ delete S.items[iid];if(it.photo)photos.push(iid); }
     delete S.batches[id];
     $("serialReport").hidden = true;
     if(S.batchId === id){ newList(S); editing = null; $("batchForm").hidden = true; $("afterExport").hidden = true; }
-    persist(); render();
+    const saved = persist(); render();
+    if(saved){
+      if(photoFailure&&photoFailure.batchId===id){photoFailure=null;renderNotice();}
+      const deletionSaved=Platform.store?diskSaved:Promise.resolve(true);
+      deletionSaved.then(ok=>{if(ok&&window.ScanPhotos)for(const id of photos)if(!S.items[id])ScanPhotos.remove(id);});
+    }
     say("List “" + b.name + "” deleted from this phone.", "ok");
   }
   async function exportLists(lists, name){
@@ -946,7 +1045,7 @@ button.wide{width:100%;margin-top:10px}
 
   // ---------- file export: one at a time; never throws ----------
   // Outcome: "shared", "downloaded", "declined" (closed by the user), "failed" (file not made or not handed over), "busy".
-  const EXPORT_BUTTONS = ["endBtn", "allExcelBtn", "backupBtn", "afterBackup", "rulesExportBtn"], BUSY = "Another export is still open. Finish it first.";
+  const EXPORT_BUTTONS = ["endBtn", "allExcelBtn", "backupBtn", "afterBackup", "rulesExportBtn", "photoSave"], BUSY = "Another export is still open. Finish it first.";
   let exporting = false;
   async function deliver(name, make){
     if(exporting) return "busy";
@@ -1108,7 +1207,8 @@ button.wide{width:100%;margin-top:10px}
   let cam = null, running = false, done = false, busy = false;
   let cameraHandle = null, streamSerial = 0;
   let torchOn = false, focusTimer = null;
-  let zoomState = null, zoomRevision = 0, frameZoomRevision = 0, restoreZoomDraw = null;
+  let zoomState = null, zoomRevision = 0, frameZoomRevision = 0, frameTimeStamp = null, restoreZoomDraw = null;
+  let primaryEvidence = null, primaryEvidenceTime = null;
   const CAM_KEY = "cs.cam";
   // the camera track; unsupported constraints must never break scanning, so every call is guarded
   const camTrack = () => { const v = document.querySelector("#reader video"); return v && v.srcObject ? v.srcObject.getVideoTracks()[0] : null; };
@@ -1161,7 +1261,24 @@ button.wide{width:100%;margin-top:10px}
   // until it has been out of sight for REPEAT_MS; a code already in the list only gets a grey "Already in list" pill.
   const REPEAT_MS = 2500;
   let lastCode = null, lastSeen = 0;
-  function onCode(text, res, box){
+  let candidate=null;
+  function submitDetection(text,res,box,source,time){
+    if(!running||done||busy||saveFailed||photoFailure||instanceBlocked)return;
+    const format=String(res&&res.result&&res.result.format&&res.result.format.formatName||"").replace(/[^a-z0-9]/gi,"").toUpperCase();
+    if(!/QR|DATAMATRIX|AZTEC|PDF417/.test(format)){
+      const now=Date.now(),key=String(text).trim()+"\n"+format,required=/EAN|UPC|CODE128/.test(format)?2:3;
+      if(!Number.isFinite(time))return;
+      if(!candidate||candidate.key!==key||now-candidate.seen>2500)candidate={key,time,count:1,seen:now};
+      else if(time-candidate.time>=.05){candidate.count++;candidate.time=time;candidate.seen=now;}
+      if(candidate.count<required){$("scanHint").textContent="Hold steady — confirming barcode…";return;}
+    }
+    candidate=null;$("scanHint").textContent=HINT;
+    if(!window.ScanPhotos||!source){pauseCam("Could not capture the label photo. Close and reopen the scanner.").catch(()=>{});return;}
+    try{if(source.videoWidth)source=ScanPhotos.frame(source,zoomCrop({x:0,y:0,w:source.videoWidth,h:source.videoHeight}));}
+    catch(e){pauseCam("Could not capture the camera frame. Resume and hold the label steady.").catch(()=>{});return;}
+    onCode(text,res,box,source);
+  }
+  function onCode(text, res, box, evidence){
     if(!running || instanceBlocked || saveFailed) return; // a late result after the camera closed or writes stopped
     text = String(text).trim();
     const now = Date.now();
@@ -1176,12 +1293,14 @@ button.wide{width:100%;margin-top:10px}
       announce(message); pauseCam(message).catch(() => {}); return;
     }
     else{
+      const photo=evidence&&window.ScanPhotos?ScanPhotos.capture(evidence).catch(()=>null):null;
       // addCode shows the storage notice and keeps the code in memory for the backup file when the save fails
-      if(addCode(text, res && res.result && res.result.format && res.result.format.formatName, true) !== true){ announce("Not saved: " + text); stopCam().catch(() => {}); return; }
-      if(Platform.store){ // iOS app: every success signal waits for the disk copy
+      if(addCode(text, res && res.result && res.result.format && res.result.format.formatName, true, photo) !== true){ announce("Not saved: " + text); stopCam().catch(() => {}); return; }
+      if(Platform.store || photo){
+        if(photo)$("scanHint").textContent="Saving label photo…";
         const session = camSession;
         // a failed write closes the camera (new session): the failure is still announced
-        diskSaved.then(ok => { announce((ok ? "Added: " : "Not saved: ") + text); if(ok && session === camSession) confirmScan(box, text, false); });
+        scanSaved.then(ok => { announce((ok ? "Added: " : photoFailure ? "Serial kept, photo not saved: " : "Not saved: ") + text); if(ok && session === camSession) confirmScan(box, text, false); });
         return;
       }
       announce("Added: " + text);
@@ -1281,7 +1400,7 @@ button.wide{width:100%;margin-top:10px}
   // which ZXing-js inside html5-qrcode only reads held straight. It runs on frames where html5-qrcode found nothing.
   const WASM_OPTS = { tryHarder:true, tryRotate:true, tryInvert:true, tryDownscale:true, maxNumberOfSymbols:1,
     formats:["DataMatrix", "Aztec", "QRCode", "MicroQRCode", "PDF417", "AllLinear"] };
-  let wasmReady = null, wasmBusy = false, lastWasm = 0, wasmCanvas = null, wasmPass = 0, qrAttempt = 0;
+  let wasmReady = null, wasmBusy = false, lastWasm = 0, wasmCanvas = null, wasmEvidence = null, wasmPass = 0, qrAttempt = 0;
   let linearState = {};
   // Repairs are restricted to formats with a mandatory checksum. Ordinary passes keep all formats.
   const LINE_REPAIR_OPTS = Object.assign({},WASM_OPTS,{ formats:["EAN13","EAN8","UPCA","UPCE","Code128"] });
@@ -1342,6 +1461,8 @@ button.wide{width:100%;margin-top:10px}
       if(!active()) return;
       // source rectangle in video pixels and the scale it is drawn at
       const visible = zoomCrop({ x:0, y:0, w:vw, h:vh });
+      const sampledTime = v.currentTime;
+      if(window.ScanPhotos)wasmEvidence = ScanPhotos.frame(v,visible,wasmEvidence);
       const src = wasmRegion(visible, pass);
       const angle = (pass.angle || 0) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
       const bound = Math.max(src.w * Math.abs(cos) + src.h * Math.abs(sin), src.h * Math.abs(cos) + src.w * Math.abs(sin));
@@ -1382,14 +1503,14 @@ button.wide{width:100%;margin-top:10px}
       const X = x => (src.x + x) * s, Y = y => (src.y + y) * s;
       const x0 = Math.min(...xs), y0 = Math.min(...ys);
       const box = { x: vr.left - view.left + X(x0), y: vr.top - view.top + Y(y0), w: X(Math.max(...xs)) - X(x0), h: Y(Math.max(...ys)) - Y(y0) };
-      onCode(r.text, { result:{ format:{ formatName: r.format } } }, box);
+      submitDetection(r.text, { result:{ format:{ formatName: r.format } } }, box, wasmEvidence, sampledTime);
     }catch(e){}finally{ wasmBusy = false; }
   }
 
   // ZXing reads 1D barcodes only when they are near horizontal. On frames where nothing was found,
   // also try one rotated copy of the frame (90°, 45°, −45° in turn). The native BarcodeDetector reads any angle itself.
   const TURNS = [90, 45, -45];
-  let turn = 0, lastTurn = 0, turnCanvas = null, turnBusy = false;
+  let turn = 0, lastTurn = 0, turnCanvas = null, turnEvidence = null, turnBusy = false;
   function onMiss(session){
     if(done || busy || !running || !cam || wasmBusy || turnBusy) return;
     const v = document.querySelector("#reader video");
@@ -1400,6 +1521,8 @@ button.wide{width:100%;margin-top:10px}
     lastTurn = now;
     try{
       const revision = zoomRevision, src = zoomCrop({ x:0, y:0, w:v.videoWidth, h:v.videoHeight });
+      const sampledTime = v.currentTime;
+      if(window.ScanPhotos)turnEvidence = ScanPhotos.frame(v,src,turnEvidence);
       const a = TURNS[turn++ % TURNS.length] * Math.PI / 180;
       const k = Math.min(1, 720 / Math.max(src.w, src.h)), w = src.w * k, h = src.h * k;
       const cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
@@ -1411,7 +1534,7 @@ button.wide{width:100%;margin-top:10px}
       turnBusy = true;
       bounded(cam.qrcode.decodeAsync(c), 900, null).then(r => {
         turnBusy = false;
-        if(running && session === camSession && revision === zoomRevision && r && r.text) onCode(r.text, { result:r });
+        if(running && session === camSession && revision === zoomRevision && r && r.text) submitDetection(r.text, { result:r },null,turnEvidence,sampledTime);
       });
     }catch(e){ turnBusy = false; }
   }
@@ -1427,7 +1550,11 @@ button.wide{width:100%;margin-top:10px}
     cameraHandle = handle; cam = reader;
     // no qrbox: the whole frame is scanned; no mirrored second pass, the back camera never needs it
     const pending = reader.start(id ? { deviceId:{ exact:id } } : { facingMode:"environment" }, { fps:15, disableFlip:true, videoConstraints:vc },
-      (text, res) => { if(!handle.closed && session === camSession && frameZoomRevision === zoomRevision) onCode(text, res); }, () => { if(!handle.closed && session === camSession) onMiss(session); });
+      (text, res) => {
+        if(handle.closed||session!==camSession||frameZoomRevision!==zoomRevision)return;
+        const video=document.querySelector("#reader video"),matched=Number.isFinite(primaryEvidenceTime)&&primaryEvidenceTime===frameTimeStamp&&primaryEvidence;
+        submitDetection(text,res,null,matched||video,Number.isFinite(frameTimeStamp)?frameTimeStamp:video&&video.currentTime);
+      }, () => { if(!handle.closed && session === camSession) onMiss(session); });
     const started = Promise.resolve(pending).then(async () => {
       // The library resolves start from "playing" before its unawaited native play() promise settles.
       // A second native play() joins that queue; await it before exposing controls or removing a stale surface.
@@ -1482,7 +1609,7 @@ button.wide{width:100%;margin-top:10px}
     return { x:rect.x + (rect.w - rect.w / z) / 2, y:rect.y + (rect.h - rect.h / z) / 2, w:rect.w / z, h:rect.h / z };
   }
   function clearZoom(){
-    zoomState = null; zoomRevision++;
+    zoomState = null; zoomRevision++;candidate=null;
     if(restoreZoomDraw){ restoreZoomDraw(); restoreZoomDraw = null; }
     const v = document.querySelector("#reader video"); if(v) v.style.transform = "";
     $("zoomControls").hidden = true; $("zoomError").hidden = true;
@@ -1526,7 +1653,10 @@ button.wide{width:100%;margin-top:10px}
       context.drawImage = function(...args){
         if(args[0] === video && args.length === 9){
           frameZoomRevision = zoomRevision;
+          frameTimeStamp = video.currentTime;
           const r = zoomCrop({ x:args[1], y:args[2], w:args[3], h:args[4] });
+          primaryEvidenceTime=null;
+          if(candidate&&window.ScanPhotos){try{primaryEvidence=ScanPhotos.frame(video,r,primaryEvidence);primaryEvidenceTime=frameTimeStamp;}catch(e){}}
           args.splice(1, 4, r.x, r.y, r.w, r.h);
         }
         return draw.apply(this, args);
@@ -1543,7 +1673,7 @@ button.wide{width:100%;margin-top:10px}
     s.applying = true;
     try{
       while(s === zoomState && s.wanted !== s.value){
-        const want = s.wanted; zoomRevision++;
+        const want = s.wanted; zoomRevision++;candidate=null;
         let ok = true;
         if(s.hardware){
           ok = await tryConstraints(s.track, { zoom:want * s.base });
@@ -1657,12 +1787,13 @@ button.wide{width:100%;margin-top:10px}
     if(window.Navigation) window.Navigation.resetTransient();
   }
   async function startCam(){
-    if(busy || running || document.hidden || !canWriteState() || saveFailed) return;
+    if(busy || running || document.hidden || !canWriteState() || saveFailed || photoFailure) return;
+    if(!window.ScanPhotos){say("The photo module did not load. Reload the app before scanning.","warn");return;}
     if(typeof Html5Qrcode === "undefined"){ say("The scanning module did not load. Reload the page.", "warn"); return; }
     const session = ++camSession, stale = () => session !== camSession;
     wasmPass = 0; lastWasm = 0; turn = 0; lastTurn = 0; qrAttempt = 0; linearState = {};
     showScanner(true); $("camPaused").hidden = true; $("scanList").textContent = S.batches[S.batchId].name; announce("");
-    done = false; busy = true; lastCode = null; lastFocus = 0; endPause(); $("scanHint").textContent = HINT;
+    done = false; busy = true; lastCode = null; lastFocus = 0; candidate=null;frameTimeStamp=null;endPause(); $("scanHint").textContent = HINT;
     try{ $("scanClose").focus({ preventScroll:true }); }catch(e){}
     prepareWasm();
     $("torchBtn").hidden = true;
@@ -1704,7 +1835,7 @@ button.wide{width:100%;margin-top:10px}
     }catch(e){}
   }
   function lightsOff(){
-    clearTimeout(focusTimer); endPause(); camSession++; done = false; busy = false;
+    clearTimeout(focusTimer); endPause(); camSession++; done = false; busy = false;candidate=null;
     setTorchUi(false); $("scanHint").textContent = HINT;
     try{ $("fx").getAnimations({ subtree:true }).forEach(a => a.cancel()); }catch(e){}
     // Stopping the tracks also releases the torch; do not await an optional constraint while backgrounding.
@@ -1949,6 +2080,7 @@ button.wide{width:100%;margin-top:10px}
   try{ same = lastStateRaw !== null && topLevel(JSON.parse(lastStateRaw)) === topLevel(S); }catch(e){}
   if(!same) persist(recovered || renamedLists);
   render(); renderRules(); storageInfo();
+  if(window.ScanPhotos)ScanPhotos.prune(()=>Object.keys(S.items));
   }
 })();
 </script>
