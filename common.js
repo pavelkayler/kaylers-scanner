@@ -34,6 +34,17 @@
     return null;
   };
   CS.device = (rules, code) => { const r = CS.matchRule(rules, code); return r ? r.device : ""; };
+  CS.serialIndex = (items, batches) => {
+    const index = new Map();
+    for(const item of Object.values(items)){
+      const rows = index.get(item.code) || [];
+      rows.push({ item, batch:batches[item.batchId] || { id:item.batchId, name:"Restored list" } }); index.set(item.code, rows);
+    }
+    return index;
+  };
+  CS.serialBlocked = (rows, batchId, type) => rows.filter(r => r.batch.id === batchId || !type || !r.batch.movementType || r.batch.movementType === type);
+  CS.serialIssues = index => [...index].filter(([,rows]) => rows.length > 1 &&
+    (rows.some(r => !r.batch.movementType) || ["arrival","transfer"].some(type => rows.filter(r => r.batch.movementType === type).length > 1)));
   // The saved state's shape: lists, codes and rules keyed by id with the fields the app relies on.
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   // A local calendar value, independent of the scan/export time and the phone's later time zone.

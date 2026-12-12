@@ -109,7 +109,7 @@ button:disabled{opacity:.45;cursor:default}
 #reader{width:100%;overflow:hidden}
 .scan-list{font-size:.8rem;font-weight:500;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* camera stopped while the app was in the background or interrupted: an explicit Resume */
-.cam-paused{position:absolute;left:16px;right:16px;top:50%;transform:translateY(-50%);z-index:5;background:rgba(0,0,0,.85);color:#fff;border-radius:14px;padding:16px;display:grid;gap:12px;text-align:center}
+.cam-paused{position:absolute;left:16px;right:16px;top:50%;transform:translateY(-50%);z-index:5;background:rgba(0,0,0,.85);color:#fff;border-radius:14px;padding:16px;display:grid;gap:12px;text-align:center;max-height:70%;overflow:auto;overflow-wrap:anywhere}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .links{margin:14px 0 0;font-weight:600}
 .links a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}
@@ -134,6 +134,14 @@ button:disabled{opacity:.45;cursor:default}
 .bulk .hint{margin:0}
 .bulk textarea{width:100%;min-width:0;min-height:130px;resize:vertical;font-family:var(--mono);padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .bulk button{min-height:44px}
+.serial-panel{border:1px solid var(--warn);border-radius:12px;padding:12px;margin:12px 0;background:var(--surface);overflow-wrap:anywhere}
+.serial-panel ul{padding-left:20px;margin:8px 0}
+.serial-panel li{margin:8px 0;white-space:pre-line}
+.serial-panel button{min-height:44px}
+#serialAudit button{display:block;width:100%;margin-top:6px}
+#serialAudit summary{min-height:44px;padding:12px 0;cursor:pointer}
+#serialSearchForm{display:flex;gap:8px;margin-top:12px}
+#serialSearchInput{min-width:0;flex:1}
 .movement-form{display:grid;gap:8px;margin-top:12px}
 .movement-form input,.movement-form select{width:100%;min-width:0;max-width:100%;min-height:44px}
 .movement-form select{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
@@ -239,6 +247,11 @@ button.wide{width:100%;margin-top:10px}
 <div class="notice" id="notice" role="alert" hidden><span id="noticeText"></span><button id="noticeBtn" type="button" hidden></button></div>
 
 <section id="scanPage" data-view="scan" aria-label="Scanner">
+<section class="serial-panel" id="serialReport" role="alert" hidden>
+  <strong id="serialReportTitle"></strong><p id="serialReportText"></p><ul id="serialReportRows"></ul>
+  <button id="serialDismiss" type="button">Dismiss</button>
+</section>
+<details class="serial-panel" id="serialAudit" hidden><summary id="serialAuditTitle"></summary><p class="hint">Open a list to correct its movement type or remove an incorrect record. Lists without a movement type need classification.</p><div id="serialAuditRows"></div></details>
 <section class="scan" aria-label="Scanning">
   <button class="primary big" id="camBtn" type="button">Scan</button>
   <form class="manual" id="manualForm">
@@ -267,6 +280,7 @@ button.wide{width:100%;margin-top:10px}
 </div>
 <p class="hint" id="sessionStart"></p>
 <p class="hint" id="movementSummary" hidden></p>
+<form id="serialSearchForm"><input id="serialSearchInput" autocomplete="off" placeholder="Serial history" aria-label="Serial number to check"><button type="submit">Check</button></form>
 <form class="namer" id="batchForm" hidden>
   <input id="batchInput" maxlength="80" autocomplete="off" placeholder="For example: Delivery from supplier A" aria-label="List name">
   <div class="pair"><button type="submit" class="primary">Save</button><button type="button" class="ghost" id="batchCancel">Cancel</button></div>
@@ -341,7 +355,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v66</span></p>
+  <p>Kayler's Scanner <span class="ver">v67</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -400,6 +414,7 @@ button.wide{width:100%;margin-top:10px}
     .map(id => [$(id), $(id).disabled]);
   for(const [el] of controls) el.disabled = true;
   $("manualForm").onsubmit = $("bulkForm").onsubmit = $("movementForm").onsubmit = $("ruleForm").onsubmit = e => e.preventDefault();
+  $("serialSearchForm").onsubmit = e => e.preventDefault();
   function notice(text, button, onclick){
     $("notice").hidden = !text; $("noticeText").textContent = text || "";
     $("noticeBtn").hidden = !button; $("noticeBtn").textContent = button || ""; $("noticeBtn").onclick = onclick || null;
@@ -607,13 +622,44 @@ button.wide{width:100%;margin-top:10px}
   }
 
   let freshId = null, editing = null, editN = 6, editMode = "prefix";
+  const serialNames = codes => codes.slice(0,3).join(", ") + (codes.length > 3 ? " (+" + (codes.length-3) + " more)" : "");
+  function serialLine(row){
+    const b = row.batch, type = b.movementType === "arrival" ? "Arrival" : b.movementType === "transfer" ? "Transfer" : "Movement not specified";
+    return type + " · “" + b.name + "”" + (b.counterparty ? " · " + (b.movementType === "transfer" ? "To: " : b.movementType === "arrival" ? "From: " : "From / To: ") + b.counterparty : "") +
+      (b.movedAt ? " · Date: " + CS.movementDate(b.movedAt) : "") + " · Scanned: " + new Date(row.item.time).toLocaleString(CS.LOCALE);
+  }
+  function reportSerial(code, rows, blocked, storedIssue = false, shown = 50){
+    $("serialReport").hidden = false;
+    $("serialReportTitle").textContent = blocked ? "Duplicate / unclassified serial: " + code : "Serial history: " + code;
+    $("serialReportText").textContent = blocked ? (storedIssue ? "Saved records need review. " : "Not added. ") + "Each serial may have one arrival and one transfer. Classify earlier lists if their movement is not specified." : rows.length ? "Previous records for this serial:" : "No records for this serial on this phone.";
+    const box = $("serialReportRows"); box.textContent = "";
+    for(const row of rows.slice(0,shown)){
+      const li = document.createElement("li"); li.append(row.item.code + ": " + serialLine(row), " ", btn("Open list", "ghost", () => openList(row.batch.id))); box.appendChild(li);
+    }
+    if(rows.length > shown){ const li = document.createElement("li"); li.appendChild(btn("Show more", "ghost", () => reportSerial(code,rows,blocked,storedIssue,shown+50))); box.appendChild(li); }
+    if(blocked) say((storedIssue ? "Review serial: " : "Not added: ") + code + ". " + rows.slice(0,3).map(serialLine).join("; "), "warn");
+  }
+  $("serialDismiss").onclick = () => { $("serialReport").hidden = true; };
+  $("serialSearchForm").onsubmit = e => {
+    e.preventDefault(); const code = $("serialSearchInput").value.trim(); if(!code) return;
+    reportSerial(code, CS.serialIndex(S.items,S.batches).get(code) || [], false); $("serialSearchInput").blur();
+  };
+  let auditShown = 20;
+  function renderSerialAudit(){
+    const issues = CS.serialIssues(CS.serialIndex(S.items,S.batches));
+    $("serialAudit").hidden = !issues.length; $("serialAuditTitle").textContent = "Serial problems: " + issues.length;
+    const box = $("serialAuditRows"); box.textContent = "";
+    for(const [code,rows] of issues.slice(0,auditShown)) box.appendChild(btn(code + " — " + many(rows.length,"record"), "ghost", () => reportSerial(code,rows,true,true)));
+    if(issues.length > auditShown) box.appendChild(btn("Show more", "ghost", () => { auditShown += 20; renderSerialAudit(); }));
+  }
 
   function addCode(code, format, buzzed){
     if(!canWriteState()) return false;
     if(saveFailed && !persist()){ renderNotice(); return false; }
     code = String(code).trim();
     if(!code) return;
-    if(batchItems().some(i => i.code === code)){ say("Already in this list: " + code, "warn"); return; }
+    const history = CS.serialIndex(S.items,S.batches).get(code) || [];
+    if(CS.serialBlocked(history,S.batchId,S.batches[S.batchId].movementType).length){ reportSerial(code,history,true); return; }
     const it = { id: CS.uid(), batchId: S.batchId, code, format: fmtName(format) || "Manual", time: new Date().toISOString() };
     touch(it); S.items[it.id] = it; freshId = it.id;
     const saved = persist();
@@ -623,6 +669,7 @@ button.wide{width:100%;margin-top:10px}
     else if(saved){ beep(!buzzed); say("Added: " + code, "ok"); }
     else stopCam().catch(() => {});
     render();
+    if(history.length) reportSerial(code,history,false);
     return saved;
   }
 
@@ -645,11 +692,12 @@ button.wide{width:100%;margin-top:10px}
     $("currentListCount").textContent = many(items.length, "code");
     const movement = CS.movementRows(b).map(([label, value]) => label + ": " + value).join(" · ");
     $("movementSummary").textContent = movement; $("movementSummary").hidden = !movement;
+    if(!b.movementType){ $("movementSummary").hidden = false; $("movementSummary").textContent += (movement ? " · " : "") + "Choose Arrival or Transfer in Lists for serial tracking."; }
     $("currentMovementSummary").textContent = movement || "No arrival or transfer details yet.";
     $("sessionStart").textContent = items.length ? CS.period(items) : "";
     const draft = $("nameInput") ? $("nameInput").value : null;
     const list = $("list"); list.textContent = "";
-    renderLists(); renderNotice(); renderStorageText();
+    renderLists(); renderNotice(); renderStorageText(); renderSerialAudit();
     if(!items.length){
       const li = document.createElement("li"); li.className = "empty";
       li.textContent = "This list is empty. Tap Scan and point the phone at a QR code or barcode: codes appear here right away. The camera stays open for more codes; tap Close when you are done.";
@@ -844,6 +892,7 @@ button.wide{width:100%;margin-top:10px}
     if(!it || !canWriteState()) return;
     delete S.items[id];
     if(!persist()){ S.items[id] = it; render(); return; } // not deleted: the phone could not save it
+    $("serialReport").hidden = true;
     undo = it; clearTimeout(undoTimer); undoTimer = setTimeout(endUndo, UNDO_MS);
     $("undoText").textContent = "Code " + it.code + " deleted."; $("undoBar").hidden = false;
     render();
@@ -856,6 +905,8 @@ button.wide{width:100%;margin-top:10px}
     const list = S.batches[it.batchId];
     if(!list){ say("Its list was deleted, so the code " + it.code + " cannot be restored.", "warn"); return; }
     if(S.items[it.id] || batchItems(it.batchId).some(i => i.code === it.code)){ say("The code " + it.code + " is already in that list again; nothing restored.", "warn"); return; }
+    const history = CS.serialIndex(S.items,S.batches).get(it.code) || [];
+    if(CS.serialBlocked(history,it.batchId,list.movementType).length){ reportSerial(it.code,history,true); return; }
     S.items[it.id] = Object.assign({}, it); freshId = it.id;
     const saved = persist(); render();
     if(!saved) say("The restored code could not be saved on this phone. Save a backup.", "warn");
@@ -879,6 +930,7 @@ button.wide{width:100%;margin-top:10px}
     if(!b || !canWriteState()) return;
     for(const [iid, it] of Object.entries(S.items)) if(it.batchId === id) delete S.items[iid];
     delete S.batches[id];
+    $("serialReport").hidden = true;
     if(S.batchId === id){ newList(S); editing = null; $("batchForm").hidden = true; $("afterExport").hidden = true; }
     persist(); render();
     say("List “" + b.name + "” deleted from this phone.", "ok");
@@ -995,6 +1047,11 @@ button.wide{width:100%;margin-top:10px}
       $("backupStatus").textContent = !plan.count ? "Everything in this file is already on this phone." :
         `Will be added: ${many(plan.add.items.length, "code")}, ${many(plan.add.batches.length, "list")}, ${many(plan.add.rules.length, "rule")}.` +
         (plan.skipped ? ` Already on this phone: ${many(plan.skipped, "code")}; they will not change.` : "");
+      const mergedItems = Object.assign({}, S.items), mergedBatches = Object.assign({}, S.batches);
+      for(const row of plan.add.items) mergedItems[row.id] = row;
+      for(const row of plan.add.batches) mergedBatches[row.id] = row;
+      const issues = CS.serialIssues(CS.serialIndex(mergedItems,mergedBatches)).length;
+      if(issues) $("backupStatus").textContent += " Serial problems after restore: " + issues + ". Records are preserved for review on Scan.";
       $("backupConfirm").disabled = !plan.count || saveFailed || !!instanceBlocked;
       $("backupPreview").hidden = false;
       backupPreview = copy;
@@ -1019,6 +1076,8 @@ button.wide{width:100%;margin-top:10px}
     const saved = persist(); renderRules(); render();
     $("backupStatus").textContent = saved ? `Added: ${many(plan.add.items.length, "code")}, ${many(plan.add.batches.length, "list")}, ${many(plan.add.rules.length, "rule")}. Open the lists from My lists.` :
       "Could not save on this phone. The data is still in memory: save a backup before closing the app.";
+    const issues = CS.serialIssues(CS.serialIndex(S.items,S.batches)).length;
+    if(issues) $("backupStatus").textContent += " Serial problems: " + issues + ". Review them on Scan.";
     return saved;
   }
   $("backupConfirm").onclick = confirmBackup;
@@ -1109,8 +1168,13 @@ button.wide{width:100%;margin-top:10px}
     if(text === lastCode && now - lastSeen < REPEAT_MS){ lastSeen = now; return; }
     if(done || busy || !text) return;
     done = true; lastCode = text; lastSeen = now; scannedAt = now; pauseMs = scanPauseSec() * 1000;
-    const known = batchItems().some(i => i.code === text);
-    if(known) announce("Already in list: " + text);
+    const history = CS.serialIndex(S.items,S.batches).get(text) || [];
+    const known = CS.serialBlocked(history,S.batchId,S.batches[S.batchId].movementType).length > 0;
+    if(known){
+      reportSerial(text,history,true);
+      const message = "Not added: " + text + ". " + history.slice(0,3).map(serialLine).join("; ") + (history.length > 3 ? ". Close the scanner for all records." : "");
+      announce(message); pauseCam(message).catch(() => {}); return;
+    }
     else{
       // addCode shows the storage notice and keeps the code in memory for the backup file when the save fails
       if(addCode(text, res && res.result && res.result.format && res.result.format.formatName, true) !== true){ announce("Not saved: " + text); stopCam().catch(() => {}); return; }
@@ -1651,7 +1715,7 @@ button.wide{width:100%;margin-top:10px}
   $("scanClose").onclick = () => stopCam();
   $("camBtn").onclick = () => startCam();
 
-  $("manualForm").onsubmit = e => { e.preventDefault(); addCode($("manualInput").value, ""); $("manualInput").value = ""; $("manualInput").blur(); };
+  $("manualForm").onsubmit = e => { e.preventDefault(); const saved = addCode($("manualInput").value, ""); if(saved === true) $("manualInput").value = ""; $("manualInput").blur(); };
 
   // Import the entire message in one save/render, preserving code strings (including leading zeroes).
   $("bulkForm").onsubmit = async e => {
@@ -1662,13 +1726,22 @@ button.wide{width:100%;margin-top:10px}
     const codes = $("bulkInput").value.split(/\s+/).filter(Boolean);
     if(!codes.length){ status("Paste codes separated by spaces or new lines.", "warn"); return; }
     const seen = new Set(batchItems().map(it => it.code));
+    const index = CS.serialIndex(S.items,S.batches), conflicts = new Map(), previous = new Map();
     let added = 0, skipped = 0;
     const time = new Date().toISOString();
     for(const code of codes){
-      if(seen.has(code)){ skipped++; continue; }
+      const history = index.get(code) || [];
+      if(seen.has(code) || CS.serialBlocked(history,S.batchId,S.batches[S.batchId].movementType).length){
+        skipped++; conflicts.set(code,history); continue;
+      }
       seen.add(code);
+      if(history.length) previous.set(code,history);
       const it = { id: CS.uid(), batchId: S.batchId, code, format:"Manual", time };
       touch(it); S.items[it.id] = it; freshId = it.id; added++;
+    }
+    if(conflicts.size){
+      const currentIndex = CS.serialIndex(S.items,S.batches);
+      reportSerial(serialNames([...conflicts.keys()]), [...conflicts.keys()].flatMap(code => currentIndex.get(code) || []), true);
     }
     if(!added){ status("No new codes. Skipped " + many(skipped, "duplicate") + "."); return; }
     bulkSaving = true; renderNotice();
@@ -1679,9 +1752,10 @@ button.wide{width:100%;margin-top:10px}
     const durable = saved && (!Platform.store || await pending);
     bulkSaving = false; renderNotice();
     if(durable){
-      $("bulkInput").value = "";
+      $("bulkInput").value = conflicts.size ? [...conflicts.keys()].join("\n") : "";
       beep();
       status("Added " + many(added, "code") + "." + (skipped ? " Skipped " + many(skipped, "duplicate") + "." : ""), "ok");
+      if(!conflicts.size && previous.size) reportSerial(serialNames([...previous.keys()]), [...previous.values()].flat(), false);
     }else{
       status("The phone could not save " + many(added, "code") + ". Save a backup before closing the app. Your pasted text has been kept.", "warn");
       stopCam().catch(() => {});
@@ -1793,8 +1867,16 @@ button.wide{width:100%;margin-top:10px}
     const movementType = $("movementType").value, counterparty = $("counterparty").value.trim(), movedAt = $("movedAt").value;
     if(!["", "arrival", "transfer"].includes(movementType) || !CS.validMovementDate(movedAt)){ say("Enter a valid date.", "warn"); return; }
     const b = S.batches[movementListId];
+    if(movementType && movementType !== b.movementType){
+      const index = CS.serialIndex(S.items,S.batches);
+      for(const it of batchItems(b.id)){
+        const conflict = (index.get(it.code) || []).filter(r => r.batch.id !== b.id && r.batch.movementType === movementType);
+        if(conflict.length){ reportSerial(it.code,conflict,true); say("Cannot change movement: " + it.code + " already has an " + movementType + ". " + conflict.map(serialLine).join("; "), "warn"); return; }
+      }
+    }
     if((b.movementType || "") === movementType && (b.counterparty || "") === counterparty && (b.movedAt || "") === movedAt){ $("movementForm").hidden = true; return; }
     for(const [key, value] of Object.entries({ movementType, counterparty, movedAt })){ if(value) b[key] = value; else delete b[key]; }
+    $("serialReport").hidden = true;
     touch(b); const saved = persist(), pending = diskSaved;
     $("movementForm").hidden = true; movementListId = null;
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
