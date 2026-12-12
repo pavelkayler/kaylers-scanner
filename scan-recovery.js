@@ -1,6 +1,99 @@
 // Extra image-only attempts for damaged labels. No text guessing or relaxed checksum checks.
 (function(root){
   "use strict";
+  // Estimate the direction across the bars from gradients, then sample a thin band in that direction.
+  // Projective hypotheses compensate changing module widths when a label faces away from the camera.
+  function linearAngles(image){
+    const {width:w,height:h,data:d}=image, bins=new Float64Array(36), cx=new Float64Array(36), sy=new Float64Array(36);
+    const grey=(x,y)=>{const i=(y*w+x)*4;return (77*d[i]+150*d[i+1]+29*d[i+2])/256;};
+    for(let y=3;y<h-3;y+=6)for(let x=3;x<w-3;x+=6){
+      let gx=0,gy=0;
+      for(let n=-3;n<=3;n++){gx+=grey(x+3,y+n)-grey(x-3,y+n);gy+=grey(x+n,y+3)-grey(x+n,y-3);}
+      const power=Math.hypot(gx,gy)/7;
+      if(power<12)continue;
+      const a=(Math.atan2(gy,gx)+Math.PI)%Math.PI, b=Math.floor(a/Math.PI*36)%36;
+      const weight=power*(1-.5*Math.min(1,Math.hypot((x-w/2)/w,(y-h/2)/h)));
+      bins[b]+=weight;cx[b]+=Math.cos(2*a)*weight;sy[b]+=Math.sin(2*a)*weight;
+    }
+    const peaks=[];
+    for(let k=0;k<2;k++){
+      let best=-1,score=0;
+      for(let b=0;b<36;b++){
+        if(peaks.some(p=>Math.min(Math.abs(p.bin-b),36-Math.abs(p.bin-b))<5))continue;
+        let n=0;for(let j=-1;j<=1;j++)n+=bins[(b+j+36)%36];
+        if(n>score){best=b;score=n;}
+      }
+      if(best<0||score<500)break;
+      let x=0,y=0;for(let j=-1;j<=1;j++){const b=(best+j+36)%36;x+=cx[b];y+=sy[b];}
+      peaks.push({bin:best,angle:.5*Math.atan2(y,x)});
+    }
+    return peaks.map(p=>p.angle);
+  }
+  function linearBand(image,angle,offset,q){
+    const {width:w,height:h,data:d}=image,ux=Math.cos(angle),uy=Math.sin(angle),nx=-uy,ny=ux;
+    const distance=offset*(Math.abs(nx)*w+Math.abs(ny)*h)/2,px=(w-1)/2+nx*distance,py=(h-1)/2+ny*distance;
+    let lo=-Infinity,hi=Infinity;
+    for(const [p,u,max] of [[px,ux,w-1],[py,uy,h-1]]){
+      if(Math.abs(u)<1e-6){if(p<0||p>max)return null;continue;}
+      const a=-p/u,b=(max-p)/u;lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+    }
+    if(hi-lo<100)return null;
+    const rawWidth=Math.min(1920,Math.ceil(hi-lo)),profile=new Float32Array(rawWidth);
+    let min=255,max=0;
+    for(let x=0;x<rawWidth;x++){
+      const t=lo+(hi-lo)*x/(rawWidth-1),sx=Math.round(px+ux*t),sy=Math.round(py+uy*t),i=(Math.max(0,Math.min(h-1,sy))*w+Math.max(0,Math.min(w-1,sx)))*4;
+      const n=(77*d[i]+150*d[i+1]+29*d[i+2])/256;profile[x]=n;min=Math.min(min,n);max=Math.max(max,n);
+    }
+    // Warp the label itself, rather than the surrounding empty camera frame. Keep a quiet margin at both ends.
+    const threshold=(min+max)/2,inverted=(profile[0]+profile[rawWidth-1])/2<threshold;
+    let first=-1,last=-1,transitions=0,previous=false;
+    for(let x=0;x<rawWidth;x++){
+      const dark=inverted?profile[x]>threshold:profile[x]<threshold;
+      if(x&&dark!==previous)transitions++;previous=dark;
+      if(dark){if(first<0)first=x;last=x;}
+    }
+    if(max-min>=6&&transitions>=20&&last-first>=60){
+      const oldLo=lo,span=hi-lo,pad=Math.max(16,(last-first)*.05);
+      lo=oldLo+span*Math.max(0,first-pad)/(rawWidth-1);hi=oldLo+span*Math.min(rawWidth-1,last+pad)/(rawWidth-1);
+    }
+    const width=Math.min(1920,Math.ceil((hi-lo)*2)),height=32,out=new ImageData(width,height),a=out.data;
+    const point=(x,y)=>{
+      const s=Math.max(0,Math.min(1,x/(width-1))),t=lo+(hi-lo)*(1+q)*s/(1+q*s),v=(y/height-.5)*8;
+      return {x:Math.max(0,Math.min(w-1,px+ux*t+nx*v)),y:Math.max(0,Math.min(h-1,py+uy*t+ny*v))};
+    };
+    for(let x=0;x<width;x++){
+      let sum=0;
+      for(let n=-2;n<=2;n++){
+        const p=point(x,height/2+n*4),sx=Math.round(p.x),sy=Math.round(p.y),i=(sy*w+sx)*4;
+        sum+=(77*d[i]+150*d[i+1]+29*d[i+2])/256;
+      }
+      const value=sum/5;
+      for(let y=0;y<height;y++){const i=(y*width+x)*4;a[i]=a[i+1]=a[i+2]=value;a[i+3]=255;}
+    }
+    return {image:out,point};
+  }
+  async function readLinear(image,read,active,state={}){
+    const angles=linearAngles(image);if(!angles.length)return {next:0};
+    // Keep the sampling direction stable across the ±90° representation boundary.
+    if(state.angle!==undefined&&Math.cos(angles[0]-state.angle)<0)angles[0]+=Math.PI;
+    const difference=state.angle===undefined?Infinity:Math.abs(Math.sin(angles[0]-state.angle));
+    let next=difference>.18||state.width!==image.width||state.height!==image.height?0:state.next||0;
+    const warps=[0,-.5,.5,-.75,1,2],offsets=[0,-.3,.3,-.6,.6],began=Date.now();
+    for(let n=0;n<2;n++){
+      if(!active()||(n&&Date.now()-began>100))break;
+      const i=next++%(angles.length*warps.length*offsets.length),q=warps[i%warps.length];
+      const offset=offsets[Math.floor(i/warps.length)%offsets.length],angle=angles[Math.floor(i/(warps.length*offsets.length))];
+      await new Promise(resolve=>setTimeout(resolve,0));if(!active())break;
+      const band=linearBand(image,angle,offset,q);if(!band)continue;
+      const results=await read(band.image,{formats:["EAN13","EAN8","UPCA","UPCE","Code128"],tryHarder:true,tryRotate:true,tryInvert:true,tryDownscale:false,maxNumberOfSymbols:1});
+      if(!active())break;
+      const r=results.find(r=>r.isValid&&r.text&&r.position);if(!r)continue;
+      const xs=Object.values(r.position).map(p=>p.x),left=Math.min(...xs),right=Math.max(...xs);
+      const result=Object.assign({},r,{position:{topLeft:band.point(left,0),topRight:band.point(right,0),bottomLeft:band.point(left,32),bottomRight:band.point(right,32)}});
+      return {result,next:next-1,angle:angles[0],width:image.width,height:image.height};
+    }
+    return {next,angle:angles[0],width:image.width,height:image.height};
+  }
   // Local contrast for washed-out QR labels under uneven light. Keep the image dimensions/geometry unchanged.
   // Interpolate neighbouring tiles, so artificial tile edges do not become finder patterns.
   function enhanceQr(image){
@@ -108,5 +201,5 @@
     }
     return { next };
   }
-  root.ScanRecovery = { enhanceQr, smoothLines, unbend, readCurved };
+  root.ScanRecovery = { linearAngles, linearBand, readLinear, enhanceQr, smoothLines, unbend, readCurved };
 })(globalThis);
