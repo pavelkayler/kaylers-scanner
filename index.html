@@ -341,7 +341,7 @@ button.wide{width:100%;margin-top:10px}
 
 <section id="aboutMenu" aria-labelledby="aboutTitle">
   <h2 id="aboutTitle">About</h2>
-  <p>Kayler's Scanner <span class="ver">v65</span></p>
+  <p>Kayler's Scanner <span class="ver">v66</span></p>
   <p class="hint">Scans QR codes and barcodes into lists on this phone and exports them to Excel. Lists, codes and the device catalog stay on this phone; the app sends nothing anywhere.</p>
   <h3 class="label sub">Diagnostics</h3>
   <p class="hint">Technical details of the camera, for the developer if scanning does not work. Nothing is sent: copy or screenshot it yourself.</p>
@@ -1226,10 +1226,12 @@ button.wide{width:100%;margin-top:10px}
   const WASM_PASSES = [
     { crop:true, opts:WASM_OPTS },
     { crop:false, opts:WASM_OPTS },
+    { strip:"horizontal", opts:Object.assign({},WASM_OPTS,{ formats:["AllLinear"] }) },
     { tile:0, opts:WASM_OPTS },
     { crop:true, repair:"qrContrast", opts:Object.assign({},WASM_OPTS,{ formats:["QRCode", "MicroQRCode"], binarizer:"FixedThreshold" }) },
     { crop:true, opts:Object.assign({}, WASM_OPTS, { tryDenoise:true }) },
     { tile:1, opts:WASM_OPTS },
+    { strip:"vertical", opts:Object.assign({},WASM_OPTS,{ formats:["AllLinear"] }) },
     { crop:true, opts:Object.assign({}, WASM_OPTS, { binarizer:"GlobalHistogram" }) },
     { crop:true, opts:Object.assign({}, WASM_OPTS, { binarizer:"FixedThreshold" }) },
     { tile:0, angle:45, opts:WASM_OPTS },
@@ -1237,8 +1239,15 @@ button.wide{width:100%;margin-top:10px}
     { crop:true, repair:"linesY", opts:LINE_REPAIR_OPTS },
     { crop:true, repair:"qr", opts:Object.assign({},WASM_OPTS,{ formats:["QRCodeModel2"], returnErrors:true, maxNumberOfSymbols:4 }) },
     { crop:true, repair:"linesX", opts:LINE_REPAIR_OPTS },
+    { strip:"horizontal", repair:"lineContrast", opts:Object.assign({},LINE_REPAIR_OPTS,{ binarizer:"FixedThreshold" }) },
+    { strip:"vertical", repair:"lineContrast", opts:Object.assign({},LINE_REPAIR_OPTS,{ binarizer:"FixedThreshold" }) },
   ];
   function wasmRegion(visible, pass){
+    // Long 1D labels need the entire span at native resolution; square crops can cut off their start/stop bars.
+    if(pass.strip){
+      const horizontal = pass.strip === "horizontal", w = horizontal ? visible.w : Math.min(320,visible.w), h = horizontal ? Math.min(320,visible.h) : visible.h;
+      return { x:visible.x+(visible.w-w)/2, y:visible.y+(visible.h-h)/2, w, h };
+    }
     if(pass.tile !== undefined){
       const side = Math.min(1280, visible.w, visible.h);
       return { x:visible.x + (visible.w - side) * (visible.w >= visible.h ? pass.tile : .5),
@@ -1267,7 +1276,7 @@ button.wide{width:100%;margin-top:10px}
       const src = wasmRegion(visible, pass);
       const angle = (pass.angle || 0) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
       const bound = Math.max(src.w * Math.abs(cos) + src.h * Math.abs(sin), src.h * Math.abs(cos) + src.w * Math.abs(sin));
-      const k = Math.min(1, (pass.crop || pass.tile !== undefined ? 1280 : 960) / bound), w = src.w * k, h = src.h * k;
+      const k = Math.min(1, (pass.strip ? 1920 : pass.crop || pass.tile !== undefined ? 1280 : 960) / bound), w = src.w * k, h = src.h * k;
       const c = wasmCanvas = wasmCanvas || document.createElement("canvas");
       c.width = Math.round(w * Math.abs(cos) + h * Math.abs(sin)); c.height = Math.round(h * Math.abs(cos) + w * Math.abs(sin));
       const g = c.getContext("2d", { willReadFrequently:true });
@@ -1276,7 +1285,7 @@ button.wide{width:100%;margin-top:10px}
       g.drawImage(v, src.x, src.y, src.w, src.h, -w / 2, -h / 2, w, h);
       let image = g.getImageData(0, 0, c.width, c.height);
       if(pass.repair === "linesY" || pass.repair === "linesX") image = ScanRecovery.smoothLines(image,pass.repair === "linesY" ? "y" : "x");
-      if(pass.repair === "qrContrast") image = ScanRecovery.enhanceQr(image);
+      if(pass.repair === "qrContrast" || pass.repair === "lineContrast") image = ScanRecovery.enhanceQr(image);
       const read = (image, opts) => bounded(ZXingWASM.readBarcodes(image, opts), 900, []);
       const results = await read(image, pass.opts);
       if(!active()) return;
